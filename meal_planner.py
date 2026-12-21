@@ -23,6 +23,16 @@ import json
 import os
 import random
 
+from collections import Counter
+from functools import reduce
+
+from ingredients import INGREDIENT_GROUPS, find_main_ingredients
+from preferences import FoodPreferences
+from calorie_calculator import (
+    ACTIVITY_LEVELS, GOAL_LABELS, GOAL_PACES,
+    calculate_goal_target, estimate_maintenance, goal_allowed, meal_limits,
+)
+
 # ----------------------------------------------------------------------
 # Built-in meal database
 # Each meal: name, type, calories, protein (g), tags, ingredients
@@ -128,25 +138,6 @@ PROFILE_FILE = os.path.join(HERE, "my_profile.json")
 PAGE_SIZE = 15          # how many results to show at a time
 _dataset_cache = None
 
-# --- Daily calorie calculator settings ---
-# Activity multipliers for the Mifflin-St Jeor equation
-ACTIVITY_LEVELS = [
-    ("Sedentary (little or no exercise)", 1.2),
-    ("Lightly active (exercise 1-3 days a week)", 1.375),
-    ("Moderately active (exercise 3-5 days a week)", 1.55),
-    ("Very active (exercise 6-7 days a week)", 1.725),
-    ("Extra active (physical job plus training)", 1.9),
-]
-GOALS = [
-    ("Maintain my weight", 0),
-    ("Lose weight slowly (about 0.25 kg a week)", -250),
-    ("Lose weight (about 0.5 kg a week)", -500),
-    ("Gain weight slowly (about 0.25 kg a week)", 250),
-]
-# Common minimums - going lower isn't advised without medical supervision
-MIN_DAILY_CALORIES = {"male": 1500, "female": 1200}
-# How the daily limit is split across meals
-MEAL_SPLIT = {"breakfast": 0.25, "lunch": 0.35, "dinner": 0.30, "snack": 0.10}
 
 
 # ----------------------------------------------------------------------
@@ -169,6 +160,7 @@ def load_dataset():
                 "protein": int(row["protein"]),
                 "tags": [t for t in row["tags"].split(";") if t],
                 "ingredients": [i for i in row["ingredients"].split(";") if i],
+                "main_ingredients": [g for g in row.get("main_ingredients", "").split(";") if g],
                 "minutes": int(row["minutes"] or 0),
             })
     return _dataset_cache
@@ -194,7 +186,11 @@ def save_custom_meals(custom):
 
 
 def all_meals():
-    return MEALS + load_dataset() + load_custom_meals()
+    meals = MEALS + load_dataset() + load_custom_meals()
+    for m in meals:   # built-in and custom meals don't have this column yet
+        if "main_ingredients" not in m:
+            m["main_ingredients"] = find_main_ingredients(m.get("ingredients", []))
+    return meals
 
 
 def load_profile():
@@ -212,37 +208,25 @@ def save_profile(profile):
         json.dump(profile, f, indent=2)
 
 
-# ----------------------------------------------------------------------
-# Daily calorie calculation
-# ----------------------------------------------------------------------
-def calculate_bmr(gender, weight_kg, height_cm, age):
-    """Basal metabolic rate (calories burned at rest), Mifflin-St Jeor equation."""
-    base = 10 * weight_kg + 6.25 * height_cm - 5 * age
-    return base + 5 if gender == "male" else base - 161
+def update_profile(**changes):
+    """Change some profile fields and keep the rest (e.g. keep food
+    preferences when the calorie target is recalculated)."""
+    profile = load_profile() or {}
+    profile.update(changes)
+    save_profile(profile)
 
 
-def calculate_daily_limit(gender, weight_kg, height_cm, age, activity_factor, goal_adjustment):
-    """Returns (bmr, maintenance calories, daily limit, whether the minimum was applied)."""
-    bmr = calculate_bmr(gender, weight_kg, height_cm, age)
-    maintenance = bmr * activity_factor
-    limit = maintenance + goal_adjustment
-    floor = MIN_DAILY_CALORIES[gender]
-    raised = limit < floor
-    limit = max(limit, floor)
-    # Round to the nearest 10 - the formula isn't more precise than that
-    return round(bmr), round(maintenance, -1), int(round(limit, -1)), raised
-
-
-def meal_limits(daily_limit):
-    return {t: int(round(daily_limit * share, -1)) for t, share in MEAL_SPLIT.items()}
-
+def load_preferences():
+    return FoodPreferences.from_dict((load_profile() or {}).get("preferences"))
 
 # ----------------------------------------------------------------------
 # Core logic
 # ----------------------------------------------------------------------
-def filter_meals(meals, max_calories=None, meal_type=None, diet="any", min_protein=0, keyword=""):
+def filter_meals(meals, max_calories=None, meal_type=None, diet="any", min_protein=0, keyword="",
+                 preferences=None):
     """Return meals matching every given filter, sorted by calories.
-    keyword matches the meal name or any ingredient (case-insensitive)."""
+    keyword matches the meal name or any ingredient (case-insensitive).
+    preferences (a FoodPreferences) removes meals with foods to avoid."""
     keyword = keyword.strip().lower()
     result = []
     for m in meals:
@@ -258,28 +242,47 @@ def filter_meals(meals, max_calories=None, meal_type=None, diet="any", min_prote
         if m.get("protein", 0) < min_protein:
             continue
         result.append(m)
+    if preferences is not None:
+        result = preferences.filter_meals(result)
     return sorted(result, key=lambda m: m["calories"])
 
 
-def build_day_plan(daily_target, diet="any", attempts=3000):
+def build_day_plan(daily_target, diet="any", attempts=3000, preferences=None):
     """
     Randomly combine breakfast + lunch + dinner (+ up to 2 snacks) and keep
     the combination that gets closest to the daily target without going over.
+    With preferences, avoided foods are left out and favourites are picked
+    FoodPreferences.FAVOURITE_WEIGHT times more often.
     """
+    preferences = preferences or FoodPreferences()
     meals = all_meals()
-    pools = {t: filter_meals(meals, meal_type=t, diet=diet) for t in MEAL_TYPES}
+    pools = {t: filter_meals(meals, meal_type=t, diet=diet, preferences=preferences)
+             for t in MEAL_TYPES}
 
     for t in ["breakfast", "lunch", "dinner"]:
         if not pools[t]:
-            return None, f"No {t} options match the '{diet}' diet."
+            return None, f"No {t} options match your diet and foods to avoid."
+
+    # Cumulative weights, worked out once per pool, make weighted picks fast
+    cum_weights = {}
+    for t, pool in pools.items():
+        weights = list(map(preferences.weight, pool))
+        cum_weights[t] = [sum(weights[:1])] if weights else []
+        for w in weights[1:]:
+            cum_weights[t].append(cum_weights[t][-1] + w)
+
+    def pick(t, k=1):
+        return random.choices(pools[t], cum_weights=cum_weights[t], k=k)
 
     best_plan, best_total = None, -1
     for _ in range(attempts):
-        plan = [random.choice(pools[t]) for t in ["breakfast", "lunch", "dinner"]]
-        if pools["snack"]:
-            n_snacks = random.randint(0, 2)
-            plan += random.sample(pools["snack"], min(n_snacks, len(pools["snack"])))
-        total = sum(m["calories"] for m in plan)
+        plan = [pick(t)[0] for t in ["breakfast", "lunch", "dinner"]]
+        n_snacks = random.randint(0, 2) if pools["snack"] else 0
+        snacks = pick("snack", n_snacks) if n_snacks else []
+        if len(snacks) == 2 and snacks[0] is snacks[1]:
+            snacks = snacks[:1]                       # no duplicate snack
+        plan += snacks
+        total = reduce(lambda acc, m: acc + m["calories"], plan, 0)
         if best_total < total <= daily_target:
             best_plan, best_total = plan, total
             if daily_target - total <= 25:   # close enough - stop early
@@ -295,23 +298,26 @@ def build_day_plan(daily_target, diet="any", attempts=3000):
 # ----------------------------------------------------------------------
 # Display helpers
 # ----------------------------------------------------------------------
-def show_meal(m, index=None, details=True):
+def show_meal(m, index=None, details=True, preferences=None):
     prefix = f"{index:>2}. " if index is not None else "  - "
     tags = f" [{', '.join(m['tags'])}]" if m["tags"] else ""
     minutes = f", {m['minutes']} min" if m.get("minutes") else ""
     print(f"{prefix}{m['name']}  -  {m['calories']} kcal, {m.get('protein', 0)} g protein{minutes}{tags}")
+    favourites = preferences.favourite_matches(m) if preferences else []
+    if favourites:
+        print(f"      * Has your favourites: {', '.join(favourites)}")
     if details and m.get("ingredients"):
         ingredients = m["ingredients"]
         shown = ", ".join(ingredients[:8]) + (f" (+{len(ingredients) - 8} more)" if len(ingredients) > 8 else "")
         print(f"      Ingredients: {shown}")
 
 
-def show_plan(plan, target):
+def show_plan(plan, target, preferences=None):
     print("\n=========== Your meal plan ===========")
     order = {t: i for i, t in enumerate(MEAL_TYPES)}
     for m in sorted(plan, key=lambda m: order[m["type"]]):
         print(f"\n{m['type'].upper()}")
-        show_meal(m)
+        show_meal(m, preferences=preferences)
     total = sum(m["calories"] for m in plan)
     protein = sum(m.get("protein", 0) for m in plan)
     print("\n--------------------------------------")
@@ -364,43 +370,121 @@ def ask_choice(prompt, options, allow_blank=False):
 # ----------------------------------------------------------------------
 def action_calorie_calculator():
     print("\nDaily calorie calculator")
-    print("Works out roughly how many calories you can eat a day, using the")
-    print("Mifflin-St Jeor equation. It's an estimate for adults, not medical advice.\n")
+    print("Estimates your daily calories with the Mifflin-St Jeor equation.")
+    print("It's an estimate for healthy adults, not medical advice.\n")
+
+    # ---- Step 1: personal details -> maintenance calories ----
     gender = ask_choice("Gender?", ["male", "female"])
     height = ask_number("Height in cm (e.g. 170): ", 120, 230)
     weight = ask_number("Current weight in kg (e.g. 70.5): ", 30, 300)
     age = int(ask_number("Age in years: ", 18, 100))
     activity_label = ask_choice("How active are you?", [label for label, _ in ACTIVITY_LEVELS])
     activity = dict(ACTIVITY_LEVELS)[activity_label]
-    goal_label = ask_choice("What's your goal?", [label for label, _ in GOALS])
-    adjustment = dict(GOALS)[goal_label]
 
-    bmr, maintenance, limit, raised = calculate_daily_limit(gender, weight, height, age, activity, adjustment)
-    per_meal = meal_limits(limit)
-    bmi = weight / (height / 100) ** 2
+    base = estimate_maintenance(gender, weight, height, age, activity)
+    print("\n------------------------------------------")
+    print(f"Calories burned at rest (BMR):    {base['bmr']} kcal")
+    print(f"Calories to keep your weight:     {base['maintenance']} kcal a day")
+    print(f"BMI:                              {base['bmi']}")
+    print("------------------------------------------")
 
-    print("\n======== Your daily calories ========")
-    print(f"Calories burned at rest (BMR):  {bmr} kcal")
-    print(f"Calories to maintain weight:    {maintenance:.0f} kcal")
-    print(f"Your daily limit ({goal_label.split(' (')[0].lower()}): {limit} kcal")
-    if raised:
-        print(f"  (Raised to the recommended minimum of {MIN_DAILY_CALORIES[gender]} kcal a day.)")
-    print(f"\nBMI: {bmi:.1f}")
+    # ---- Step 2: goal -> daily target within safety limits ----
+    while True:
+        goal_label = ask_choice("\nAre you trying to lose weight or bulk up?", list(GOAL_LABELS.values()))
+        goal = next(k for k, v in GOAL_LABELS.items() if v == goal_label)
+        allowed, message = goal_allowed(goal, base["bmi"])
+        if allowed:
+            break
+        print("\n" + message)
+
+    paces = GOAL_PACES[goal]
+    if len(paces) == 1:
+        pace_label, change = paces[0]
+    else:
+        pace_label = ask_choice("How fast?", [label for label, _ in paces])
+        change = dict(paces)[pace_label]
+
+    result = calculate_goal_target(gender, base["maintenance"], base["bmi"], goal, change)
+    per_meal = meal_limits(result["target"])
+
+    print("\n=========== Your daily target ===========")
+    print(f"Goal:            {goal_label} - {pace_label}")
+    print(f"Daily target:    {result['target']} kcal")
+    sign = "+" if result["daily_change"] >= 0 else ""
+    print(f"Versus keeping your weight: {sign}{result['daily_change']} kcal a day")
+    if result["daily_change"]:
+        direction = "gain" if result["weekly_change_kg"] > 0 else "loss"
+        print(f"Expected {direction}: about {abs(result['weekly_change_kg'])} kg a week")
+    print(f"Safe range for you: {result['minimum']} - {result['maximum']} kcal a day")
+    for note in result["notes"]:
+        print(f"  ! {note}")
     print("\nSuggested limit per meal:")
     for t in MEAL_TYPES:
         print(f"  {t.capitalize():<10} {per_meal[t]} kcal")
-    print("=====================================")
+    print("=========================================")
 
-    save_profile({"gender": gender, "height_cm": height, "weight_kg": weight, "age": age,
-                  "activity": activity_label, "goal": goal_label,
-                  "daily_limit": limit, "meal_limits": per_meal})
+    update_profile(gender=gender, height_cm=height, weight_kg=weight, age=age,
+                   activity=activity_label, bmi=base["bmi"],
+                   maintenance=base["maintenance"], goal=goal, pace=pace_label,
+                   daily_limit=result["target"], safe_min=result["minimum"],
+                   safe_max=result["maximum"], meal_limits=per_meal)
     print("\nSaved. Meal searches and day plans will now use these limits by default.")
+
+
+def ask_numbers(prompt, maximum):
+    """Ask for numbers like '1, 4 7' and return them as a list (blank = none)."""
+    while True:
+        raw = input(prompt).replace(",", " ").split()
+        if all(x.isdigit() and 1 <= int(x) <= maximum for x in raw):
+            return sorted(set(map(int, raw)))
+        print(f"  Please enter numbers from 1 to {maximum}, separated by commas or spaces.")
+
+
+def ingredient_group_counts():
+    """How many recipes contain each main-ingredient group, most common first."""
+    counts = Counter(g for m in all_meals() for g in m["main_ingredients"])
+    return sorted(INGREDIENT_GROUPS, key=lambda g: -counts[g]), counts
+
+
+def action_food_preferences():
+    prefs = load_preferences()
+    print("\nYour favourite foods and foods to avoid")
+    print("Favourites are shown first in searches and picked more often in day plans.")
+    print("Foods to avoid are left out completely.")
+    print("(This uses ingredient lists, so don't rely on it for serious allergies.)\n")
+    if not prefs.is_empty:
+        print("Currently:")
+        print(prefs.describe())
+        if input("\nStart again from scratch? (y/n): ").strip().lower() == "y":
+            prefs.clear()
+
+    groups, counts = ingredient_group_counts()
+    print("\nMain ingredients (most common first):")
+    for i, g in enumerate(groups, 1):
+        print(f"  {i:>2}. {g:<17} ({counts[g]:,} recipes)")
+
+    picked = ask_numbers("\nTick your FAVOURITES - enter their numbers, e.g. 1, 5, 9 (Enter to skip): ",
+                         len(groups))
+    prefs.add_favourite_groups([groups[i - 1] for i in picked])
+    picked = ask_numbers("Tick foods to AVOID - enter their numbers (Enter to skip): ", len(groups))
+    prefs.add_avoid_groups([groups[i - 1] for i in picked])
+
+    prefs.add_favourite_words(input("\nAny other favourite foods? Type them separated by commas,\n"
+                                    "e.g. salmon, avocado, lemon (Enter to skip): "))
+    prefs.add_avoid_words(input("Any other foods to avoid? e.g. cilantro, olives (Enter to skip): "))
+
+    update_profile(preferences=prefs.to_dict())
+    available = len(prefs.filter_meals(all_meals()))
+    print("\nSaved.")
+    print(prefs.describe())
+    print(f"{available:,} meals don't contain anything you're avoiding.")
 
 
 def action_find_meals():
     profile = load_profile()
+    prefs = load_preferences()
     meal_type = ask_choice("\nMeal type?", MEAL_TYPES, allow_blank=True)
-    if profile:
+    if profile and "meal_limits" in profile:
         default = profile["meal_limits"][meal_type] if meal_type else profile["daily_limit"]
         limit = ask_int(f"Maximum calories per meal (Enter for your limit of {default}): ",
                         minimum=1, allow_blank=True) or default
@@ -410,21 +494,25 @@ def action_find_meals():
     min_protein = ask_int("Minimum protein in grams (Enter to skip): ", allow_blank=True) or 0
     keyword = input("Keyword or ingredient, e.g. chicken (Enter to skip): ")
 
-    results = filter_meals(all_meals(), limit, meal_type, diet, min_protein, keyword)
+    results = filter_meals(all_meals(), limit, meal_type, diet, min_protein, keyword, prefs)
     if not results:
         print("\nNo meals match those filters. Try a higher calorie limit or fewer filters.")
         return
 
-    # With a big dataset there can be thousands of matches,
-    # so show a random handful at a time, sorted by calories.
+    # With a big dataset there can be thousands of matches, so show a random
+    # handful at a time - meals with your favourites first.
     random.shuffle(results)
-    print(f"\nFound {len(results):,} meal idea(s).")
+    is_fav = {id(m): bool(prefs.favourite_matches(m)) for m in results}   # check each meal once
+    results.sort(key=lambda m: not is_fav[id(m)])   # stable sort: keeps the shuffle
+    n_fav = sum(is_fav.values())
+    print(f"\nFound {len(results):,} meal idea(s)" +
+          (f", {n_fav:,} with your favourites (shown first)." if n_fav else "."))
     start = 0
     while start < len(results):
         page = sorted(results[start:start + PAGE_SIZE], key=lambda m: m["calories"])
         print()
         for i, m in enumerate(page, start + 1):
-            show_meal(m, i)
+            show_meal(m, i, preferences=prefs)
         start += PAGE_SIZE
         if start >= len(results) or \
                 input(f"\nShow {PAGE_SIZE} more? (y/n): ").strip().lower() != "y":
@@ -432,24 +520,32 @@ def action_find_meals():
 
     if input("\nPick one at random for me? (y/n): ").strip().lower() == "y":
         print("\nTry this:")
-        show_meal(random.choice(results))
+        show_meal(random.choices(results, weights=list(map(prefs.weight, results)))[0],
+                  preferences=prefs)
 
 
 def action_day_plan():
     profile = load_profile()
-    if profile:
+    prefs = load_preferences()
+    if profile and "daily_limit" in profile:
         target = ask_int(f"\nDaily calorie target (Enter for your limit of {profile['daily_limit']}): ",
                          minimum=500, allow_blank=True) or profile["daily_limit"]
+        low, high = profile.get("safe_min"), profile.get("safe_max")
+        if low and high and not (low <= target <= high):
+            safe = min(max(target, low), high)
+            print(f"  {target} kcal is outside your safe range of {low}-{high} kcal.")
+            print(f"  Using {safe} kcal instead.")
+            target = safe
     else:
         print("\nTip: use 'Calculate my daily calorie limit' to work out your target.")
         target = ask_int("Daily calorie target (e.g. 1800): ", minimum=500)
     diet = ask_choice("Diet?", DIETS)
     while True:
-        plan, error = build_day_plan(target, diet)
+        plan, error = build_day_plan(target, diet, preferences=prefs)
         if error:
             print("\n" + error)
             return
-        show_plan(plan, target)
+        show_plan(plan, target, preferences=prefs)
         if input("\nGenerate a different plan? (y/n): ").strip().lower() != "y":
             break
 
@@ -504,19 +600,21 @@ def main():
         print("(Run prepare_dataset.py to add the Food.com recipes.)")
     actions = {
         "1": ("Calculate my daily calorie limit", action_calorie_calculator),
-        "2": ("Find meal ideas under a calorie limit", action_find_meals),
-        "3": ("Build a full-day meal plan", action_day_plan),
-        "4": ("Add my own meal", action_add_meal),
-        "5": ("Show all meals", action_list_all),
-        "6": ("Quit", None),
+        "2": ("Set my favourite foods and foods to avoid", action_food_preferences),
+        "3": ("Find meal ideas under a calorie limit", action_find_meals),
+        "4": ("Build a full-day meal plan", action_day_plan),
+        "5": ("Add my own meal", action_add_meal),
+        "6": ("Show all meals", action_list_all),
+        "7": ("Quit", None),
     }
     while True:
-        profile = load_profile()
-        print("\nMain menu" + (f"   (your daily limit: {profile['daily_limit']} kcal)" if profile else ""))
+        profile = load_profile() or {}
+        limit = profile.get("daily_limit")
+        print("\nMain menu" + (f"   (your daily limit: {limit} kcal)" if limit else ""))
         for key, (label, _) in actions.items():
             print(f"  {key}. {label}")
         choice = input("Choose an option: ").strip()
-        if choice == "6":
+        if choice == "7":
             print("Goodbye - enjoy your meals!")
             break
         if choice in actions:
@@ -525,7 +623,7 @@ def main():
             except (KeyboardInterrupt, EOFError):
                 print("\n(Cancelled)")
         else:
-            print("  Please choose 1-6.")
+            print("  Please choose 1-7.")
 
 
 if __name__ == "__main__":
