@@ -1,0 +1,20 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# IDE
+.idea/
+.vscode/
+
+# Personal data (saved meals and your calorie profile)
+my_meals.json
+my_profile.json
+
+# Dataset files (too large for GitHub - download from Kaggle)
+data/
+*.zip
+
+# Leftover files to delete
+_to_delete/
