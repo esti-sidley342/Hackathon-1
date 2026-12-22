@@ -1,6 +1,31 @@
 # Hackathon #1 – Meal Idea Generator
 
-A command-line Python app that suggests meal ideas within a calorie limit and builds full-day meal plans under a daily calorie target. It uses nearly 98,000 real recipes from Food.com, with calories and protein for each one.
+A Python app that suggests meal ideas within a calorie limit and plans your meals for the day or the week under a daily calorie target. It uses nearly 98,000 real recipes from Food.com, with calories and protein for each one.
+
+There are two ways to use it, sharing the same saved files:
+
+- **The desktop app** (`desktop_app.py`), built with CustomTkinter - the easiest way in.
+- **The command-line app** (`meal_planner.py`), with numbered menus.
+
+## The desktop app
+
+A sidebar takes you to each screen:
+
+| Screen | What you can do |
+|---|---|
+| **Home** | Today's date, your daily target, today's meals (from this week's plan or meals you added), your latest weight, a reminder when meals are waiting for a rating, and this week's dinners with leftovers marked |
+| **My profile & target** | Enter your gender, height, weight and age, how active your day is, and each type of exercise you do (add, edit or remove). See your BMR, exercise calories per day, maintenance calories and BMI; choose lose weight / maintain / bulk up and how fast; see your daily target, your safe range on a bar, why a target was raised or lowered, your limit per meal and suggested protein. Saved automatically |
+| **Food preferences** | Your usual diet (any, vegetarian, vegan, gluten-free, kosher), Favourite / Avoid buttons for each main ingredient (most common first, with recipe counts), and other favourite foods and foods to avoid as tags. Shows how many meals are left after the foods you avoid |
+| **Find meals** | Search by name or ingredient, meal, calorie limit (starts at your limit for that meal), diet and minimum protein. Favourites come first, with the reason each one was suggested. *Add to today*, *Surprise me*, or *Plan just today* for a full day |
+| **Weekly plan** | Choose calories, diet, variety (a different meal every day, or some repeats with how many breakfasts, lunches and dinners) and how many people. Review the week: click any meal to swap it (5 alternatives at a time, and say why you don't want it), get new snacks for a day, or build a whole new week. *Accept week* saves it and can add it to your food history |
+| **Shopping list** | The accepted week's list in supermarket sections, with tick boxes that are remembered, *Print* and *Save as file* |
+| **Rate meals** | Rate last week's meals 1-5 (the scale is shown at the top) and see what the app has learned about your tastes |
+| **My charts** | Log this week's weight, see your recent weights, and the weight and most-eaten-foods charts |
+| **Food insights** | Four findings from the Food.com analysis, with their charts, statistics and how the planner uses each one, plus the "cooks go in streaks" patterns. *Open the full analysis* opens the notebook's results in your browser |
+
+The recipes load in the background when the app starts, so the window opens straight away. The accepted week is saved to `my_weekly_plan.json`, and meals added for today to `my_today.json` (neither is uploaded to GitHub).
+
+## Features
 
 ## Features
 
@@ -39,7 +64,7 @@ A command-line Python app that suggests meal ideas within a calorie limit and bu
 
 Python 3.8 or newer.
 
-- The data preparation scripts use **pandas** and **numpy**, the charts use **matplotlib** and **seaborn**, and the analysis notebook also uses **scipy** and **jupyter**. The rest of the app uses only Python's standard library. Install them with:
+- The desktop app uses **CustomTkinter** and **Pillow**. The data preparation scripts use **pandas** and **numpy**, the charts use **matplotlib** and **seaborn**, and the analysis notebook also uses **scipy** and **jupyter**. The command-line app itself uses only Python's standard library. Install them with:
 
   ```bash
   pip install -r requirements.txt
@@ -89,7 +114,11 @@ Open it with `jupyter notebook analysis.ipynb` (run `prepare_dataset.py` and `pr
 
 | File | What it does |
 |---|---|
-| `meal_planner.py` | The app: menus, meal search and day plans |
+| `desktop_app.py` | Starts the desktop app |
+| `gui/` | The desktop app: `app.py` (window and sidebar), `base.py` (the `Screen` base class every screen inherits from), `data.py` (loads and saves everything, reusing the backend), `widgets.py` (cards, buttons, dialogs), `theme.py` (colours and fonts) and `screens/` (one file per screen) |
+| `plan_store.py` | `SavedWeek` and `TodayMeals` classes: save the accepted week (with shopping list ticks) and today's meals |
+| `insights/` | Charts and the exported analysis shown on the Food insights screen |
+| `meal_planner.py` | The command-line app: menus, meal search and day plans |
 | `calorie_calculator.py` | Backend for the daily calorie calculation and safety limits |
 | `exercise.py` | Exercise types with MET values, `Exercise` and `ExerciseRoutine` classes, calories burned and protein range |
 | `weekly_plan.py` | Weekly planner, with `EveryDayDifferent` and `SomeRepeats` schedule classes |
@@ -107,10 +136,18 @@ Open it with `jupyter notebook analysis.ipynb` (run `prepare_dataset.py` and `pr
 | `preferences.py` | `FoodPreferences` class: favourite foods and foods to avoid |
 | `ingredients.py` | Main-ingredient groups and matching, shared by the app and the data preparation |
 | `prepare_dataset.py` | One-time clean-up of the Food.com dataset, using pandas and numpy |
-| `requirements.txt` | Packages needed for the data preparation |
-| `test_exercise.py`, `test_household.py`, `test_review.py`, `test_calorie_calculator.py`, `test_preferences.py`, `test_weekly_plan.py`, `test_kosher.py`, `test_tracking.py`, `test_ratings.py`, `test_models.py`, `test_patterns.py` | Automated tests |
+| `requirements.txt` | Packages needed for the desktop app, charts, data preparation and notebook |
+| `test_desktop_app.py`, `test_plan_store.py`, `test_exercise.py`, `test_household.py`, `test_review.py`, `test_calorie_calculator.py`, `test_preferences.py`, `test_weekly_plan.py`, `test_kosher.py`, `test_tracking.py`, `test_ratings.py`, `test_models.py`, `test_patterns.py` | Automated tests |
 
 ## How to run
+
+The desktop app:
+
+```bash
+python desktop_app.py
+```
+
+The command-line app:
 
 ```bash
 python meal_planner.py
@@ -123,6 +160,8 @@ To run the tests:
 ```bash
 python -m unittest -v
 ```
+
+(`test_desktop_app.py` opens the app in a hidden window to check every screen; it's skipped if CustomTkinter isn't installed.)
 
 ## Data notes
 

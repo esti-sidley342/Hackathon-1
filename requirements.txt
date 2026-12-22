@@ -4,3 +4,5 @@ matplotlib>=3.7
 seaborn>=0.12
 scipy>=1.10
 jupyter
+customtkinter>=5.2
+pillow>=10.0
