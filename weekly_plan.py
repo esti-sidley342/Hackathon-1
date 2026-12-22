@@ -140,7 +140,7 @@ class WeeklyPlan:
         lines.append(f"Average per day: {self.average()} kcal, {self.average('protein')} g protein")
         lines.append(f"Different recipes to cook: {len(self.unique_recipes())}")
         if preferences and not preferences.is_empty:
-            lines.append("* = has one of your favourite foods")
+            lines.append("* = a favourite food, a meal you rated 4-5, or ingredients you rate highly")
         if self.kosher:
             lines.append("Kosher: meat recipes that use dairy show parve swaps "
                          "(already used in the shopping list).")
@@ -179,7 +179,14 @@ class WeeklyPlanner:
     def _pick_distinct(self, meal_type, n):
         """n different recipes, favourites more likely. Repeats only if the pool is too small."""
         pool, weights = self.pools[meal_type], self._weights[meal_type]
-        chosen, names = [], set()
+        # Meals that must be in every week (rated 5/5) go in first
+        must = getattr(self.preferences, "must_include", None)
+        required = [m for m in pool if must(m)] if must else []
+        random.shuffle(required)
+        chosen = required[:n]
+        names = {m["name"] for m in chosen}
+        if len(chosen) == n:
+            return chosen
         for _ in range(20):
             for m in random.choices(pool, weights=weights, k=n * 2):
                 if m["name"] not in names:

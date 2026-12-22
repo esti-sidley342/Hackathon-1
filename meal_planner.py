@@ -22,6 +22,7 @@ import csv
 import json
 import os
 import random
+from datetime import date, timedelta
 
 from collections import Counter
 from functools import reduce
@@ -29,7 +30,10 @@ from functools import reduce
 from ingredients import INGREDIENT_GROUPS, find_main_ingredients
 from kosher import KOSHER_CATEGORIES, MEAT_SWAP, dairy_swaps, kosher_category
 from preferences import FoodPreferences
+from ratings import RATING_SCALE, MealRatings
+from recommender import COOLDOWN_WEEKS, Recommender
 from shopping_list import ShoppingList
+from tracking import FoodHistory, WeightLog
 from weekly_plan import EveryDayDifferent, SomeRepeats, WeeklyPlanner
 from calorie_calculator import (
     ACTIVITY_LEVELS, GOAL_LABELS, GOAL_PACES,
@@ -139,6 +143,10 @@ CUSTOM_FILE = os.path.join(HERE, "my_meals.json")
 DATASET_FILE = os.path.join(HERE, "data", "recipes_clean.csv")
 PROFILE_FILE = os.path.join(HERE, "my_profile.json")
 WEEK_FILE = os.path.join(HERE, "my_weekly_plan.txt")
+WEIGHT_FILE = os.path.join(HERE, "my_weight_log.json")
+HISTORY_FILE = os.path.join(HERE, "my_food_history.json")
+RATINGS_FILE = os.path.join(HERE, "my_ratings.json")
+CHARTS_DIR = os.path.join(HERE, "charts")
 PAGE_SIZE = 15          # how many results to show at a time
 _dataset_cache = None
 
@@ -225,6 +233,35 @@ def update_profile(**changes):
 
 def load_preferences():
     return FoodPreferences.from_dict((load_profile() or {}).get("preferences"))
+
+
+def load_recommender(cooldowns=True):
+    """Food preferences + meal ratings + food history, for choosing what to suggest."""
+    return Recommender(load_preferences(), MealRatings(RATINGS_FILE), FoodHistory(HISTORY_FILE),
+                       cooldowns=cooldowns)
+
+
+def meals_to_rate(history, ratings, today=None):
+    """Recipes eaten (date up to today) in the last 7 days, plus any older eaten
+    ones never rated - most recent first, with how many times each was eaten."""
+    today = today or date.today()
+    week_start = today - timedelta(days=6)
+    found = {}
+    for e in history.entries:
+        eaten_on = date.fromisoformat(e["date"])
+        if eaten_on > today:
+            continue                                   # planned, not eaten yet
+        if eaten_on >= week_start or ratings.stars(e["name"]) is None:
+            item = found.setdefault(e["name"], {"meal": e, "times": 0, "last": eaten_on})
+            item["times"] += 1
+            item["last"] = max(item["last"], eaten_on)
+    return sorted(found.values(), key=lambda i: i["last"], reverse=True)
+
+
+def unrated_count():
+    ratings = MealRatings(RATINGS_FILE)
+    return sum(1 for i in meals_to_rate(FoodHistory(HISTORY_FILE), ratings)
+               if ratings.stars(i["meal"]["name"]) is None)
 
 # ----------------------------------------------------------------------
 # Core logic
@@ -496,7 +533,7 @@ def action_food_preferences():
 
 def action_find_meals():
     profile = load_profile()
-    prefs = load_preferences()
+    prefs = load_recommender(cooldowns=False)     # searching shows everything except 1/5 meals
     meal_type = ask_choice("\nMeal type?", MEAL_TYPES, allow_blank=True)
     if profile and "meal_limits" in profile:
         default = profile["meal_limits"][meal_type] if meal_type else profile["daily_limit"]
@@ -557,7 +594,7 @@ def ask_daily_target():
 
 
 def action_day_plan():
-    prefs = load_preferences()
+    prefs = load_recommender()
     target = ask_daily_target()
     diet = ask_choice("Diet?", DIETS)
     while True:
@@ -568,6 +605,11 @@ def action_day_plan():
         show_plan(plan, target, preferences=prefs, kosher=diet == "kosher")
         if input("\nGenerate a different plan? (y/n): ").strip().lower() != "y":
             break
+    if input("Save today's meals to your food history (for your charts)? (y/n): ").strip().lower() == "y":
+        history = FoodHistory(HISTORY_FILE)
+        history.add_meals(plan, "day plan")
+        history.save()
+        print(f"Saved. Your food history has {len(history)} meals.")
 
 
 def ask_schedule():
@@ -586,7 +628,11 @@ def ask_schedule():
 
 
 def action_weekly_plan():
-    prefs = load_preferences()
+    pending = unrated_count()
+    if pending and input(f"\nYou have {pending} meal(s) you've eaten but not rated yet. Rate them now,\n"
+                         "so your new plan can learn from them? (y/n): ").strip().lower() == "y":
+        action_rate_meals()
+    prefs = load_recommender()
     target = ask_daily_target()
     diet = ask_choice("Diet?", DIETS)
     schedule = ask_schedule()
@@ -612,6 +658,15 @@ def action_weekly_plan():
         with open(WEEK_FILE, "w", encoding="utf-8") as f:
             f.write(plan.to_text(prefs) + "\n\n\n" + shopping.to_text() + "\n")
         print(f"Saved to {WEEK_FILE}")
+
+    if input("Add this week's meals to your food history (for your charts)? (y/n): "
+             ).strip().lower() == "y":
+        history = FoodHistory(HISTORY_FILE)
+        start = date.today()
+        for i, day in enumerate(plan.days):
+            history.add_meals(plan.day_meals(day), "weekly plan", start + timedelta(days=i))
+        history.save()
+        print(f"Saved. Your food history has {len(history)} meals.")
 
 
 def action_add_meal():
@@ -649,6 +704,141 @@ def action_list_all():
             show_meal(m, details=False)
 
 
+def action_rate_meals():
+    history, ratings = FoodHistory(HISTORY_FILE), MealRatings(RATINGS_FILE)
+    to_rate = meals_to_rate(history, ratings)
+    if not to_rate:
+        print("\nNothing to rate yet. Save a day or weekly plan to your food history,")
+        print("and once you've eaten the meals you can rate them here.")
+        return
+
+    print("\nRate this week's meals - the app uses your ratings to plan future weeks:")
+    for stars, meaning in RATING_SCALE.items():
+        print(f"  {stars} = {meaning}")
+    print("(Press Enter to skip a meal, or type q to stop.)\n")
+
+    rated = 0
+    for item in to_rate:
+        meal = item["meal"]
+        current = ratings.stars(meal["name"])
+        times = f"eaten {item['times']}x" if item["times"] > 1 else "eaten once"
+        now = f", you rated it {current}/5 before" if current else ""
+        while True:
+            raw = input(f"{meal['name']} ({times}{now}): ").strip().lower()
+            if raw in ("", "q") or (raw.isdigit() and int(raw) in RATING_SCALE):
+                break
+            print("  Please enter 1-5, Enter to skip, or q to stop.")
+        if raw == "q":
+            break
+        if raw:
+            ratings.rate(meal, int(raw))
+            rated += 1
+
+    ratings.save()
+    print(f"\nSaved {rated} rating(s). You've rated {len(ratings)} meals in total.")
+    counts = ratings.count_by_stars()
+    print(f"  Never again: {counts[1]}   Wait {COOLDOWN_WEEKS[2]} weeks: {counts[2]}   "
+          f"Once a month: {counts[3]}   Regular: {counts[4]}   Every week: {counts[5]}")
+    liked, disliked = Recommender(ratings=ratings).top_tastes()
+    if liked:
+        print(f"  You seem to like: {', '.join(liked)}")
+    if disliked:
+        print(f"  You seem less keen on: {', '.join(disliked)}")
+    print("New suggestions will use this.")
+
+
+def _import_charts():
+    """matplotlib/seaborn load slowly and are only needed here, so import on demand."""
+    try:
+        import charts
+        return charts
+    except ImportError:
+        print("\nCharts need matplotlib and seaborn. Install them with:")
+        print("  pip install -r requirements.txt")
+        return None
+
+
+def ask_date(prompt):
+    while True:
+        raw = input(prompt).strip()
+        if not raw:
+            return date.today()
+        try:
+            day = date.fromisoformat(raw)
+        except ValueError:
+            print("  Please use the format YYYY-MM-DD, e.g. 2026-12-22.")
+            continue
+        if day > date.today():
+            print("  That date is in the future.")
+            continue
+        return day
+
+
+def action_log_weight():
+    log = WeightLog(WEIGHT_FILE)
+    previous = log.latest()
+    if previous:
+        print(f"\nLast entry: {previous['weight_kg']} kg on {previous['date']}")
+    weight = ask_number("This week's weight in kg: ", WeightLog.MIN_KG, WeightLog.MAX_KG)
+    day = ask_date("Date (YYYY-MM-DD, Enter for today): ")
+    log.add(weight, day)
+    log.save()
+    print(f"Saved. {len(log)} weights logged, {log.change():+.1f} kg since your first entry.")
+
+    profile = load_profile() or {}
+    if profile.get("weight_kg") and abs(weight - profile["weight_kg"]) >= 2:
+        print(f"Your calorie target was worked out at {profile['weight_kg']} kg. "
+              "Consider recalculating it (main menu option 1).")
+
+
+def action_weight_chart():
+    log = WeightLog(WEIGHT_FILE)
+    if len(log) == 0:
+        print("\nNo weights logged yet - log one first.")
+        return
+    charts = _import_charts()
+    if charts:
+        path = os.path.join(CHARTS_DIR, "weight.png")
+        print("\nOpening your weight chart (close the window to continue)...")
+        charts.weight_chart(log.entries, load_profile(), path)
+        print(f"Saved to {path}")
+
+
+def action_popular_foods_chart():
+    history = FoodHistory(HISTORY_FILE)
+    if len(history) == 0:
+        print("\nYour food history is empty. After building a day or weekly plan,")
+        print("answer 'y' when asked to save it to your food history.")
+        return
+    charts = _import_charts()
+    if charts:
+        path = os.path.join(CHARTS_DIR, "most_eaten_foods.png")
+        print(f"\nOpening your most eaten foods, from {len(history)} meals "
+              "(close the window to continue)...")
+        charts.popular_foods_chart(history, path)
+        print(f"Saved to {path}")
+
+
+def action_charts():
+    options = {
+        "1": ("Log this week's weight", action_log_weight),
+        "2": ("Show my weight chart", action_weight_chart),
+        "3": ("Show my most eaten foods", action_popular_foods_chart),
+        "4": ("Back to the main menu", None),
+    }
+    while True:
+        print("\nMy charts")
+        for key, (label, _) in options.items():
+            print(f"  {key}. {label}")
+        choice = input("Choose an option: ").strip()
+        if choice == "4":
+            return
+        if choice in options:
+            options[choice][1]()
+        else:
+            print("  Please choose 1-4.")
+
+
 # ----------------------------------------------------------------------
 # Main loop
 # ----------------------------------------------------------------------
@@ -668,18 +858,23 @@ def main():
         "3": ("Find meal ideas under a calorie limit", action_find_meals),
         "4": ("Build a full-day meal plan", action_day_plan),
         "5": ("Plan my week + shopping list", action_weekly_plan),
-        "6": ("Add my own meal", action_add_meal),
-        "7": ("Show all meals", action_list_all),
-        "8": ("Quit", None),
+        "6": ("My charts: weight tracker and most eaten foods", action_charts),
+        "7": ("Rate this week's meals", action_rate_meals),
+        "8": ("Add my own meal", action_add_meal),
+        "9": ("Show all meals", action_list_all),
+        "10": ("Quit", None),
     }
     while True:
         profile = load_profile() or {}
         limit = profile.get("daily_limit")
         print("\nMain menu" + (f"   (your daily limit: {limit} kcal)" if limit else ""))
+        pending = unrated_count()
+        if pending:
+            print(f"  ** You have {pending} meal(s) to rate - choose option 7 **")
         for key, (label, _) in actions.items():
             print(f"  {key}. {label}")
         choice = input("Choose an option: ").strip()
-        if choice == "8":
+        if choice == "10":
             print("Goodbye - enjoy your meals!")
             break
         if choice in actions:
@@ -688,7 +883,7 @@ def main():
             except (KeyboardInterrupt, EOFError):
                 print("\n(Cancelled)")
         else:
-            print("  Please choose 1-8.")
+            print("  Please choose 1-10.")
 
 
 if __name__ == "__main__":

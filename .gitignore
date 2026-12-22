@@ -8,10 +8,14 @@ venv/
 .idea/
 .vscode/
 
-# Personal data (saved meals, calorie profile and weekly plans)
+# Personal data (saved meals, profile, plans, weight log, food history, charts)
 my_meals.json
 my_profile.json
 my_weekly_plan.txt
+my_weight_log.json
+my_food_history.json
+my_ratings.json
+charts/
 
 # Dataset files (too large for GitHub - download from Kaggle)
 data/
