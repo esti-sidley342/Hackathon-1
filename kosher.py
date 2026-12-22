@@ -25,6 +25,12 @@ import re
 from ingredients import GROUP_PATTERNS
 
 MEAT, DAIRY, PARVE, NOT_KOSHER = "meat", "dairy", "parve", "not kosher"
+
+KOSHER_DISCLAIMER = (
+    "Kosher labels are a guide only. The app works them out from ingredient names and can "
+    "make mistakes, so it's up to you to check the kosher status of every ingredient and "
+    "product (certification, meat and poultry, cheese, wine, gelatin, whey...) before you cook."
+)
 MEAT_SWAP = "meat (swap dairy)"
 KOSHER_CATEGORIES = (MEAT, MEAT_SWAP, DAIRY, PARVE)
 

@@ -99,6 +99,22 @@ class TestKosherShoppingList(unittest.TestCase):
         self.assertIn("milk", items)               # dairy breakfast keeps its milk
         self.assertIn("Kosher swaps: butter -> margarine", plan.to_text())
 
+    def test_disclaimer_only_on_kosher_plans(self):
+        random.seed(5)
+        pools = {
+            "breakfast": [meal(f"b{i}", "breakfast", 300, DAIRY, ["oats", "milk"]) for i in range(3)],
+            "lunch": [meal(f"l{i}", "lunch", 450, PARVE, ["rice", "beans"]) for i in range(3)],
+            "dinner": [meal(f"d{i}", "dinner", 500, MEAT, ["chicken"]) for i in range(3)],
+            "snack": [meal("apple", "snack", 100, PARVE, ["apple"])],
+        }
+        schedule = SomeRepeats({"breakfast": 1, "lunch": 1, "dinner": 1})
+        kosher_plan = WeeklyPlanner(pools, 1600, schedule, kosher=True).build()
+        normal_plan = WeeklyPlanner(pools, 1600, schedule).build()
+        for text in (kosher_plan.to_text(), ShoppingList(kosher_plan).to_text()):
+            self.assertIn("it's up to you to check the kosher status", " ".join(text.split()))
+        for text in (normal_plan.to_text(), ShoppingList(normal_plan).to_text()):
+            self.assertNotIn("PLEASE NOTE", text)
+
 
 if __name__ == "__main__":
     unittest.main()

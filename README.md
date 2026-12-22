@@ -13,8 +13,8 @@ A command-line Python app that suggests meal ideas within a calorie limit and bu
 - **Favourite foods and foods to avoid**: tick main ingredients from a list ordered by how common they are in the recipes (chicken, fish & seafood, mushrooms, nuts...), and type any other foods as free text (e.g. "cilantro, olives"). Foods to avoid are left out of every search and plan; meals with your favourites are shown first in searches and are 5 times more likely to be picked in day plans. (This is based on ingredient lists, so don't rely on it for serious allergies.)
 - **Find meals under a calorie limit**: filter by meal type (breakfast, lunch, dinner, snack), diet (vegetarian, vegan, gluten-free, kosher), minimum protein and a keyword or ingredient (e.g. "chicken"). Results are shown 15 at a time, or the app can pick one at random.
 - **Build a full-day plan**: breakfast, lunch, dinner and up to two snacks, chosen to get as close as possible to your daily target without going over.
-- **Kosher diet option**: every recipe is classified as **meat**, **dairy**, **parve**, **meat (swap dairy)** or **not kosher** from its ingredients. The kosher diet leaves out pork, shellfish, other non-kosher animals, gelatin, and meat cooked with fish. Meat recipes that use dairy are kept, with a parve swap suggested for each dairy ingredient (butter -> margarine, cream -> parve cream, milk -> soy/oat/almond milk, cheese -> parve cheese...), and the swaps are used in the weekly shopping list in their own "Dairy-free (parve) swaps" section. Meat and dairy meals can be eaten on the same day. Each meal shows its category. (This works from ingredient names; it can't check kosher certification or slaughter.)
-- **Plan your week + shopping list**: a 7-day plan (breakfast, lunch, dinner and snacks) that keeps every day close to your calorie target. Choose **a different meal every day**, or **some repeats** - pick how many different breakfasts, lunches and dinners you want (e.g. 2, 3 and 4), and each one is cooked once and eaten on consecutive days as leftovers. It uses your diet and food preferences. The app then builds a **shopping list** from the week's recipes: different spellings are merged (e.g. "garlic cloves" and "garlic"), items are grouped by supermarket section, and kitchen basics like salt and oil are listed separately. The plan and list can be saved to `my_weekly_plan.txt`.
+- **Kosher diet option**: every recipe is classified as **meat**, **dairy**, **parve**, **meat (swap dairy)** or **not kosher** from its ingredients. The kosher diet leaves out pork, shellfish, other non-kosher animals, gelatin, and meat cooked with fish. Meat recipes that use dairy are kept, with a parve swap suggested for each dairy ingredient (butter -> margarine, cream -> parve cream, milk -> soy/oat/almond milk, cheese -> parve cheese...), and the swaps are used in the weekly shopping list in their own "Dairy-free (parve) swaps" section. Meat and dairy meals can be eaten on the same day. Each meal shows its category. **Kosher labels are a guide only**: they're worked out from ingredient names and can be wrong, so the app reminds you - when you choose the kosher diet, under kosher results and plans, and on the shopping list - that it's up to you to check the kosher status of every ingredient and product.
+- **Plan your week + shopping list**: a 7-day plan (breakfast, lunch, dinner and snacks) that keeps every day close to your calorie target. Choose **a different meal every day**, or **some repeats** - pick how many different breakfasts, lunches and dinners you want (e.g. 2, 3 and 4), and each one is cooked once and eaten on consecutive days as leftovers. It uses your diet and food preferences, and asks **how many people you're cooking for** (saved for next time): calories stay per person, but each meal shows how many servings to cook (e.g. "Cook 6 servings (3 people x 2 days)" for a dinner eaten twice as leftovers) and the shopping list counts servings for the whole household. Food.com doesn't say how many servings each recipe makes, so check the recipe and scale it. Before the week is final you can **review it**: swap any breakfast, lunch or dinner (the app offers 5 alternatives at a time that fit that day's calories, your diet and your tastes - swapping a leftover meal changes every day it's eaten), get new snacks for a day, or build a whole new week. When you swap a meal out you can say why - "just not this week", "not for a while" (rates it 2/5) or "never suggest it again" (rates it 1/5) - and rejected meals aren't offered again while you plan. Once you accept, the app builds a **shopping list** from the week's recipes: different spellings are merged (e.g. "garlic cloves" and "garlic"), items are grouped by supermarket section, and kitchen basics like salt and oil are listed separately. The plan and list can be saved to `my_weekly_plan.txt`.
 - **Rate your meals**: at the end of each week, rate the meals you ate (from your food history) out of 5. The main menu reminds you when there are meals to rate, and so does the weekly planner before it plans a new week.
 
   | Rating | Meaning | What the app does |
@@ -26,6 +26,8 @@ A command-line Python app that suggests meal ideas within a calorie limit and bu
   | 5 | I love this and want it at least once a week | Put in every weekly plan |
 
   The app also **learns your tastes for new meals**: ingredients and ingredient groups from meals you rate highly make other recipes containing them more likely to be suggested, and ones from low-rated meals make them less likely. After rating, it tells you what it has learned (e.g. "You seem to like: green onions, cumin, eggs"). Ratings are saved to `my_ratings.json`.
+- **Learning from real cooks**: patterns from 1.1 million Food.com reviews feed the suggestions - popular, well-rated recipes get a small boost; recipes that real users often made right after something you ate recently get a bigger one; and each week's recipes are put in an order that follows common day-to-day switches between main ingredients (with a variety rule so you don't get chicken every night).
+- **Your personalised week summary**: after each weekly plan, the app writes a short note for you - how close each day is to your target, your 5-star meals, why each new meal was picked (e.g. "new for you, with lemon and dill from meals you rated highly", or "Food.com cooks often make this after Jo Mama's Lasagna"), the ingredients the week leans on, and cooking tips like leftovers and long cooks.
 - **My charts** (seaborn + matplotlib):
   - **Weight tracker**: log your weight each week, then see it on a chart next to the trend your calorie target should give (e.g. -0.45 kg a week) and the healthy weight range for your height (BMI 18.5-24.9). Saved to `my_weight_log.json`.
   - **Most eaten foods**: when you build a day or weekly plan, you can save its meals to your food history (`my_food_history.json`). The chart shows your top main ingredients, ingredients (not counting basics like salt and oil) and recipes.
@@ -37,7 +39,7 @@ A command-line Python app that suggests meal ideas within a calorie limit and bu
 
 Python 3.8 or newer.
 
-- The data preparation script (`prepare_dataset.py`) uses **pandas** and **numpy**, and the charts use **matplotlib** and **seaborn**. The rest of the app uses only Python's standard library. Install them with:
+- The data preparation scripts use **pandas** and **numpy**, the charts use **matplotlib** and **seaborn**, and the analysis notebook also uses **scipy** and **jupyter**. The rest of the app uses only Python's standard library. Install them with:
 
   ```bash
   pip install -r requirements.txt
@@ -50,7 +52,7 @@ Python 3.8 or newer.
 The dataset is too large for GitHub, so it isn't included in this repository.
 
 1. Download the [Food.com Recipes and Interactions](https://www.kaggle.com/datasets/shuyangli94/food-com-recipes-and-user-interactions) dataset from Kaggle (free account needed).
-2. Unzip `RAW_recipes.csv` into a `data` folder in this project.
+2. Unzip `RAW_recipes.csv` and `RAW_interactions.csv` into a `data` folder in this project.
 3. Run the one-time clean-up script (under a minute):
 
    ```bash
@@ -59,7 +61,29 @@ The dataset is too large for GitHub, so it isn't included in this repository.
 
    This creates `data/recipes_clean.csv` with each recipe's meal type, calories, protein in grams, diet tags, ingredients, main-ingredient groups, kosher category and cooking time, and prints a summary per meal type, including an IQR outlier check.
 
+4. Learn patterns from real Food.com users (about 20 seconds):
+
+   ```bash
+   python prepare_patterns.py
+   ```
+
+   This reads 1.1 million reviews and creates `data/recipe_stats.csv` (popularity and rating per recipe), `data/recipe_next.csv` ("people who made A made B next") and `data/group_transitions.csv` (which main ingredients tend to follow which).
+
 Without the dataset, the app still works using a small built-in list of about 40 meals.
+
+## Data analysis notebook
+
+`analysis.ipynb` explores the recipe data and explains the choices behind the app:
+
+1. **Feature engineering** - protein density, % of calories from protein, cooking-time and calorie bands, diet flags, popularity
+2. **Descriptive statistics** - medians, skew and kurtosis by meal type
+3. **Exploratory charts (Seaborn and Matplotlib)** - calories by meal type, protein vs calories, a correlation heatmap, vegetarian protein density, kosher categories, main ingredients, cooking time and popularity - each with a written insight
+4. **Hypothesis tests (SciPy)** - normality test, Kruskal-Wallis with post-hoc Mann-Whitney (calories by meal type), one-sided Mann-Whitney (vegetarian dinners have less protein), Spearman and Pearson correlation, chi-square test of independence with Cramer's V (kosher category vs meal type), and a bootstrap confidence interval - all with effect sizes
+5. **Distribution fitting (SciPy)** - normal, lognormal, gamma and Weibull fitted to dinner calories, compared with AIC and Kolmogorov-Smirnov tests and a Q-Q plot (lognormal fits best)
+6. **Sequential patterns** - a lift heatmap of which main ingredients follow which, and the most common "made next" recipe pairs
+7. **Conclusions** - how each finding is used in the app
+
+Open it with `jupyter notebook analysis.ipynb` (run `prepare_dataset.py` and `prepare_patterns.py` first).
 
 ## Project files
 
@@ -74,11 +98,16 @@ Without the dataset, the app still works using a small built-in list of about 40
 | `charts.py` | Weight and most-eaten-foods charts with seaborn and matplotlib |
 | `ratings.py` | `MealRatings` class: your 1-5 ratings (inherits from `JsonStore`) |
 | `recommender.py` | `Recommender` class: combines food preferences, ratings and history to decide what to suggest, and learns your tastes |
+| `models.py` | `Meal` base class with `Breakfast`, `Lunch`, `Dinner` and `Snack` subclasses (each with its own calorie limits and tips) |
+| `patterns.py` | `Patterns` class: popularity and sequential patterns learned from Food.com users |
+| `summary.py` | Writes the personalised weekly summary |
+| `prepare_patterns.py` | One-time mining of the Food.com review history, using pandas and numpy |
+| `analysis.ipynb` | Data analysis notebook: statistics, EDA charts, SciPy tests and distribution fitting |
 | `preferences.py` | `FoodPreferences` class: favourite foods and foods to avoid |
 | `ingredients.py` | Main-ingredient groups and matching, shared by the app and the data preparation |
 | `prepare_dataset.py` | One-time clean-up of the Food.com dataset, using pandas and numpy |
 | `requirements.txt` | Packages needed for the data preparation |
-| `test_calorie_calculator.py`, `test_preferences.py`, `test_weekly_plan.py`, `test_kosher.py`, `test_tracking.py`, `test_ratings.py` | Automated tests |
+| `test_household.py`, `test_review.py`, `test_calorie_calculator.py`, `test_preferences.py`, `test_weekly_plan.py`, `test_kosher.py`, `test_tracking.py`, `test_ratings.py`, `test_models.py`, `test_patterns.py` | Automated tests |
 
 ## How to run
 

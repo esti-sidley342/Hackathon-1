@@ -4,6 +4,7 @@ Recommender: decides which meals to suggest and how often, by combining
   - FoodPreferences - favourite foods (picked more) and foods to avoid (never)
   - MealRatings     - the user's 1-5 ratings of meals they've eaten
   - FoodHistory     - when each meal was last eaten (for "wait a while" rules)
+  - Patterns        - popularity and "made next" patterns from real Food.com users
 
 Rating rules:
   1  never suggested again
@@ -30,18 +31,23 @@ from shopping_list import BASICS, normalise
 
 COOLDOWN_WEEKS = {2: 8, 3: 4}
 RATING_WEIGHT = {2: 1.0, 3: 3.0, 4: 4.0, 5: 6.0}
+MADE_NEXT_BOOST = 2.0        # recipes real users often made right after one you just ate
 LEARNING_STRENGTH = 1.0      # how much ingredient tastes move new meals (2 ** score)
 MAX_TASTE_SCORE = 1.3        # caps the boost at about 2.5x and the cut at 0.5x
 
 
 class Recommender:
-    def __init__(self, preferences=None, ratings=None, history=None, today=None, cooldowns=True):
-        """cooldowns=False ignores the 'wait a while' rules (e.g. when searching)."""
+    def __init__(self, preferences=None, ratings=None, history=None, today=None, cooldowns=True,
+                 patterns=None):
+        """cooldowns=False ignores the 'wait a while' rules (e.g. when searching).
+        patterns: a Patterns object learned from Food.com users (optional)."""
         self.preferences = preferences or FoodPreferences()
         self.ratings = ratings
+        self.patterns = patterns
         self.today = today or date.today()
         self.cooldowns = cooldowns
         self._last_eaten = self._last_eaten_dates(history)
+        self._made_next = self._made_next_after_recent()
         self._token_cache = {}
         self._taste_counts = {}
         self._taste = self._learn_tastes()
@@ -67,6 +73,19 @@ class Recommender:
         if key not in self._token_cache:
             self._token_cache[key] = self._tokens(meal)
         return self._token_cache[key]
+
+    def _made_next_after_recent(self, days=14):
+        """{recipe: recent meal} for recipes Food.com users often made right after
+        something this user ate in the last two weeks."""
+        if not self.patterns:
+            return {}
+        cutoff = self.today - timedelta(days=days)
+        recent = sorted((d, n) for n, d in self._last_eaten.items() if cutoff <= d <= self.today)
+        follows = {}
+        for _, name in reversed(recent):                     # most recent meal wins
+            for nxt in self.patterns.made_next(name):
+                follows.setdefault(nxt, name)
+        return follows
 
     def _learn_tastes(self):
         """Score each ingredient from -1 (disliked) to +1 (loved), from the ratings.
@@ -95,7 +114,9 @@ class Recommender:
         """(liked, disliked) ingredient lists, for showing the user what's been learned.
         Only ingredients seen in at least 2 rated meals, so one-offs don't show."""
         seen_twice = {t: s for t, s in self._taste.items() if self._taste_counts.get(t, 0) >= 2}
-        ranked = sorted(seen_twice.items(), key=lambda kv: kv[1], reverse=True)
+        # Highest score first; on a tie, groups ("Beef") before ingredients ("beef")
+        ranked = sorted(seen_twice.items(), key=lambda kv: (kv[1], kv[0].startswith("group:"), kv[0]),
+                        reverse=True)
         def pick(items):
             names, seen = [], set()
             for token, _ in items:
@@ -105,7 +126,9 @@ class Recommender:
                     names.append(name)
             return names[:n]
         liked = pick([(t, s) for t, s in ranked if s > 0.2])
-        disliked = pick([(t, s) for t, s in reversed(ranked) if s < -0.2])
+        lowest_first = sorted(seen_twice.items(),
+                              key=lambda kv: (kv[1], not kv[0].startswith("group:"), kv[0]))
+        disliked = pick([(t, s) for t, s in lowest_first if s < -0.2])
         return liked, disliked
 
     # ---------- rules ----------
@@ -136,7 +159,37 @@ class Recommender:
         base = self.preferences.weight(meal)
         if stars is not None:
             return base * RATING_WEIGHT.get(stars, 1.0)
-        return base * 2 ** (LEARNING_STRENGTH * self.taste_score(meal))
+        weight = base * 2 ** (LEARNING_STRENGTH * self.taste_score(meal))
+        if self.patterns:
+            weight *= self.patterns.popularity_factor(meal)
+            if meal["name"] in self._made_next:
+                weight *= MADE_NEXT_BOOST
+        return weight
+
+    def reason(self, meal):
+        """A short, personal reason this meal was suggested (or "" if nothing special)."""
+        stars = self.stars(meal)
+        if stars == 5:
+            return "one of your 5-star favourites"
+        if stars == 4:
+            return "a regular you rated 4/5"
+        if stars == 3:
+            return "your once-a-month treat"
+        matches = self.preferences.favourite_matches(meal)
+        if matches:
+            return f"has your favourite {matches[0].lower()}"
+        if meal["name"] in self._made_next:
+            return f"Food.com cooks often make this after {self._made_next[meal['name']]}"
+        if self.taste_score(meal) > 0.5:
+            liked = [t.replace("group:", "") for t in self._meal_tokens(meal)
+                     if self._taste.get(t, 0) > 0.2]
+            if liked:
+                return f"new for you, with {', '.join(sorted(liked)[:2])} from meals you rated highly"
+        if self.patterns:
+            n, avg = self.patterns.popularity(meal)
+            if n >= 20 and avg and avg >= 4.5:
+                return f"a Food.com favourite ({avg:.1f} stars from {n} reviews)"
+        return ""
 
     def must_include(self, meal):
         """5-star meals go in every weekly plan."""
@@ -149,6 +202,8 @@ class Recommender:
             matches = matches + [f"you rated it {stars}/5"]
         elif stars is None and self.taste_score(meal) > 0.5:
             matches = matches + ["has ingredients you've rated highly"]
+        elif stars is None and meal["name"] in self._made_next:
+            matches = matches + [f"often made after {self._made_next[meal['name']]}"]
         return matches
 
     def filter_meals(self, meals):

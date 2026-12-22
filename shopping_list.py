@@ -10,10 +10,11 @@ shows how many recipes and meals each ingredient is for.
 """
 
 import re
+import textwrap
 from collections import defaultdict
 
 from ingredients import find_main_ingredients
-from kosher import kosher_ingredients
+from kosher import KOSHER_DISCLAIMER, kosher_ingredients
 
 # Things most kitchens already have - listed separately as "check you have"
 BASICS = {"salt", "black pepper", "white pepper", "vegetable oil", "olive oil", "cooking spray",
@@ -152,6 +153,7 @@ class ShoppingList:
 
     def __init__(self, plan):
         self.plan = plan
+        self.people = getattr(plan, "people", 1)
         self._items = self._collect()
 
     def _collect(self):
@@ -177,7 +179,8 @@ class ShoppingList:
         for key, spellings in names_for.items():
             name = max(spellings, key=lambda s: (spellings[s], s.endswith("s")))
             items.append({"name": name, "section": section_for(name),
-                          "recipes": sorted(recipes_for[key]), "meals": meals_for[key]})
+                          "recipes": sorted(recipes_for[key]), "meals": meals_for[key],
+                          "servings": meals_for[key] * self.people})
         return items
 
     @property
@@ -197,10 +200,14 @@ class ShoppingList:
     def to_text(self):
         lines = ["=" * 60, "SHOPPING LIST FOR THE WEEK", "=" * 60,
                  "Quantities aren't included in the recipe data - check each recipe.",
-                 "(R = number of recipes that use it, M = meals it's for)"]
+                 "(R = number of recipes that use it, S = servings to cook with it"
+                 + (f" for {self.people} people)" if self.people > 1 else ")")]
         for section, items in self.by_section().items():
             lines.append(f"\n{section.upper()}")
             for item in items:
-                lines.append(f"  [ ] {item['name']:<38} R{len(item['recipes'])} M{item['meals']}")
+                lines.append(f"  [ ] {item['name']:<38} R{len(item['recipes'])} S{item['servings']}")
         lines.append(f"\nTotal: {len(self._items)} items")
+        if getattr(self.plan, "kosher", False):
+            lines.append("\n" + textwrap.fill("PLEASE NOTE: " + KOSHER_DISCLAIMER + " Look for a reliable "
+                                              "kosher certification on packaged products.", width=60))
         return "\n".join(lines)
