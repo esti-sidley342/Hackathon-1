@@ -72,6 +72,15 @@ def segmented(parent, values, command=None, value=None, **kw):
     return seg
 
 
+def small_segmented(parent, values, command=None, value=None):
+    """A compact switch, e.g. between cm and ft in."""
+    seg = Segmented(parent, values=values, command=command, font=t.font(11, "bold"), fg_color=t.SUBTLE,
+                    selected_color=t.ACCENT, selected_hover_color=t.ACCENT_HOVER, unselected_color=t.SUBTLE,
+                    unselected_hover_color="#E6EBE6", text_color=t.TEXT_2, corner_radius=8, height=24)
+    seg.set(value if value is not None else values[0])
+    return seg
+
+
 def entry(parent, value="", width=100, **kw):
     e = ctk.CTkEntry(parent, width=width, height=38, font=t.font(13), fg_color=t.CARD,
                      border_color=t.FIELD_BORDER, text_color=t.TEXT, corner_radius=8, **kw)

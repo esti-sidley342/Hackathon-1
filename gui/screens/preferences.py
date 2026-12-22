@@ -5,10 +5,21 @@ import customtkinter as ctk
 from gui import theme as t
 from gui.base import Screen
 from gui.widgets import Banner, Card, Chip, entry, fmt, label, segmented, small_button
+from ingredients import DIET_EXCLUDED_GROUPS, DIET_ONLY_GROUPS
 from kosher import KOSHER_DISCLAIMER
 from meal_planner import ingredient_group_counts
 from preferences import FoodPreferences
 
+# Main ingredients that aren't offered for a diet: ones it can't include (no pork for kosher,
+# no meat or fish for vegetarian...), and ones only for other diets (meat substitutes)
+DIET_HIDDEN = {label: ({"Pork"} if key == "kosher" else set(DIET_EXCLUDED_GROUPS.get(key, set())))
+               | {g for g, diets in DIET_ONLY_GROUPS.items() if key not in diets}
+               for label, key in [("Any", "any"), ("Vegetarian", "vegetarian"), ("Vegan", "vegan"),
+                                  ("Gluten-free", "gluten-free"), ("Kosher", "kosher")]}
+CHOICES = [("love", "Love", t.ACCENT, 54), ("like", "Like", "#5E9E7C", 48), ("avoid", "Avoid", t.ORANGE, 58)]
+ROW_COLOURS = {"love": (t.ACCENT_SOFT, t.ACCENT_BORDER, t.ACCENT_DARK),
+               "like": ("#F1F7F3", "#CFE5D8", t.ACCENT_DARK),
+               "avoid": (t.ORANGE_SOFT, t.ORANGE_BORDER, t.ORANGE_DARK)}
 DIETS = [("Any", "any"), ("Vegetarian", "vegetarian"), ("Vegan", "vegan"),
          ("Gluten-free", "gluten-free"), ("Kosher", "kosher")]
 
@@ -19,7 +30,8 @@ class PreferencesScreen(Screen):
 
     def build(self):
         self.grid_rowconfigure(1, weight=1)
-        self.header("Food preferences", "Favourites are suggested more often. Foods to avoid are never suggested.",
+        self.header("Food preferences", "Foods you love come up most, foods you like a bit more often. "
+                    "Foods to avoid are never suggested.",
                     [("Save preferences", self.save, True)])
         body = ctk.CTkFrame(self, fg_color="transparent")
         body.grid(row=1, column=0, sticky="nsew", padx=36)
@@ -52,7 +64,7 @@ class PreferencesScreen(Screen):
         words.grid_columnconfigure(0, weight=1)
         self.word_boxes = {}
         for row, (key, title, hint, fg, ink) in enumerate((
-                ("fav", "Other favourite foods", "e.g. salmon, lemon", t.ACCENT_SOFT, t.ACCENT_DARK),
+                ("fav", "Other foods you love", "e.g. salmon, lemon", t.ACCENT_SOFT, t.ACCENT_DARK),
                 ("avoid", "Other foods to avoid", "e.g. cilantro, olives", t.ORANGE_SOFT, t.ORANGE_DARK))):
             label(words, title, 15, "bold").grid(row=row * 3, column=0, sticky="w", padx=20, pady=(18, 6))
             e = entry(words, placeholder_text=hint + " - press Enter to add", width=260)
@@ -68,7 +80,8 @@ class PreferencesScreen(Screen):
     # ---------- state ----------
     def refresh(self):
         prefs = self.data.preferences()
-        self.group_state = {g: "fav" for g in prefs.favourite_groups}
+        self.group_state = {g: "love" for g in prefs.favourite_groups}
+        self.group_state.update({g: "like" for g in prefs.like_groups})
         self.group_state.update({g: "avoid" for g in prefs.avoid_groups})
         self.words = {"fav": list(prefs.favourite_words), "avoid": list(prefs.avoid_words)}
         self.diet.set(next(d for d, k in DIETS if k == self.data.diet))
@@ -83,31 +96,39 @@ class PreferencesScreen(Screen):
             self.kosher_note.grid(row=1, column=0, columnspan=2, sticky="w", padx=20, pady=(0, 12))
         else:
             self.kosher_note.grid_remove()
+        if hasattr(self, "groups"):
+            self._draw_groups()             # e.g. no meat or fish for a vegetarian diet
+
+    def _hidden(self):
+        return DIET_HIDDEN.get(self.diet.get(), set())
+
+    def _shown_groups(self):
+        return [g for g in self.groups if g not in self._hidden()]
 
     def _draw_groups(self):
         for w in self.group_frame.winfo_children():
             w.destroy()
-        half = (len(self.groups) + 1) // 2
-        for i, group in enumerate(self.groups):
+        groups = self._shown_groups()
+        half = (len(groups) + 1) // 2
+        for i, group in enumerate(groups):
             col, row = divmod(i, half)
             self._group_row(group, row, col)
 
     def _group_row(self, group, row, col):
         state = self.group_state.get(group, "")
-        bg, border, ink = {"fav": (t.ACCENT_SOFT, t.ACCENT_BORDER, t.ACCENT_DARK),
-                           "avoid": (t.ORANGE_SOFT, t.ORANGE_BORDER, t.ORANGE_DARK)}.get(state, (t.SUBTLE, t.SUBTLE, t.TEXT))
+        bg, border, ink = ROW_COLOURS.get(state, (t.SUBTLE, t.SUBTLE, t.TEXT))
         box = ctk.CTkFrame(self.group_frame, fg_color=bg, border_color=border, border_width=1, corner_radius=10)
         box.grid(row=row, column=col, sticky="we", padx=6, pady=3)
         box.grid_columnconfigure(0, weight=1)
         label(box, group, 13, "bold", ink).grid(row=0, column=0, sticky="w", padx=(12, 4), pady=(6, 0))
         label(box, f"{fmt(self.counts[group])} recipes", 11, color=t.MUTED).grid(row=1, column=0, sticky="w", padx=12, pady=(0, 6))
-        for c, (key, text, on_bg) in enumerate((("fav", "Favourite", t.ACCENT), ("avoid", "Avoid", t.ORANGE)), start=1):
+        for c, (key, text, on_bg, width) in enumerate(CHOICES, start=1):
             on = state == key
-            ctk.CTkButton(box, text=text, width=76 if key == "fav" else 58, height=26, corner_radius=8,
+            ctk.CTkButton(box, text=text, width=width, height=26, corner_radius=8,
                           font=t.font(12, "bold"), fg_color=on_bg if on else "transparent",
                           hover_color=on_bg if on else t.CARD, text_color="#FFFFFF" if on else t.TEXT_2,
                           command=lambda g=group, k=key: self._toggle(g, k)).grid(
-                row=0, column=c, rowspan=2, padx=(0, 4 if c == 1 else 10))
+                row=0, column=c, rowspan=2, padx=(0, 10 if c == len(CHOICES) else 2))
 
     def _toggle(self, group, key):
         self.group_state[group] = "" if self.group_state.get(group) == key else key
@@ -141,9 +162,12 @@ class PreferencesScreen(Screen):
 
     # ---------- saving ----------
     def _preferences(self):
-        return FoodPreferences([g for g, s in self.group_state.items() if s == "fav"],
-                               [g for g, s in self.group_state.items() if s == "avoid"],
-                               self.words["fav"], self.words["avoid"])
+        hidden = self._hidden()
+        # Foods the diet rules out can't be loved or liked (but an "avoid" is kept)
+        chosen = lambda level: [g for g, s in self.group_state.items()
+                                if s == level and (level == "avoid" or g not in hidden)]
+        return FoodPreferences(chosen("love"), chosen("avoid"), self.words["fav"], self.words["avoid"],
+                               like_groups=chosen("like"))
 
     def _show_count(self, prefs):
         available = len(prefs.filter_meals(self.data.meals))

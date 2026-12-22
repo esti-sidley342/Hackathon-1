@@ -81,7 +81,7 @@ def generate_week_summary(plan, recommender=None, profile=None, rng=None):
         for m in main:
             if stars(m) is None:
                 why = recommender.reason(m)
-                if why and not why.startswith("has your favourite"):
+                if why and not why.startswith("has your favourite") and not why.endswith("which you like"):
                     new.append(f"{m['name']} ({why})")
         if new:
             lines.append(rng.choice(NEW_LINES).format(items="; ".join(rng.sample(new, min(3, len(new))))))

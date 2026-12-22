@@ -8,6 +8,7 @@ from calorie_calculator import GOAL_LABELS
 from gui import theme as t
 from gui.base import Screen
 from gui.widgets import Card, StatCard, fmt, label, link_button, primary_button, secondary_button
+from units import format_change, kg_to_st_lb
 
 SHORT_GOALS = {"lose": "Lose weight", "maintain": "Keep my weight", "bulk": "Bulk up"}
 
@@ -103,8 +104,14 @@ class HomeScreen(Screen):
         if latest:
             first = log.entries[0]
             since = date.fromisoformat(first["date"]).strftime("%d %b").lstrip("0")
-            note = f"{log.change():+.1f} kg since {since}".replace("-", "−") if len(log) > 1 else "Your first entry"
-            self.weight_card.set(f"{latest['weight_kg']:g}", "kg", note)
+            unit = "st" if profile.get("units", {}).get("weight") == "st" else "kg"
+            note = (f"{format_change(log.change(), unit)} since {since}".replace("-", "−") if len(log) > 1
+                    else "Your first entry")
+            if unit == "st":
+                stone, pounds = kg_to_st_lb(latest["weight_kg"])
+                self.weight_card.set(f"{stone} st {pounds:g}", "lb", note)
+            else:
+                self.weight_card.set(f"{latest['weight_kg']:g}", "kg", note)
         else:
             self.weight_card.set("–", "kg", "Log your weight in My charts")
 
@@ -138,9 +145,9 @@ class HomeScreen(Screen):
         for i, day in enumerate(plan.days):
             bg = t.ACCENT_SOFT if i == now else t.SUBTLE
             row = ctk.CTkFrame(self.rows, fg_color=bg, corner_radius=8, height=38)
-            row.grid(row=i, column=0, columnspan=4, sticky="we", pady=2)
+            row.grid(row=i, column=0, columnspan=4, sticky="we", pady=1)
             row.grid_columnconfigure(1, weight=1)
-            label(row, week.day_name(i)[:3], 13, "bold", t.MUTED, width=50).grid(row=0, column=0, padx=(14, 6), pady=7)
+            label(row, week.day_name(i)[:3], 13, "bold", t.MUTED, width=50).grid(row=0, column=0, padx=(14, 6), pady=5)
             label(row, day["dinner"]["name"], 14, "bold" if i == now else "normal").grid(row=0, column=1, sticky="w")
             if plan.is_leftover(i, "dinner"):
                 ctk.CTkLabel(row, text="Leftovers", fg_color=t.CARD, corner_radius=8, text_color=t.MUTED,

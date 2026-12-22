@@ -28,7 +28,7 @@ from datetime import date, timedelta
 from collections import Counter
 from functools import reduce
 
-from ingredients import INGREDIENT_GROUPS, find_main_ingredients
+from ingredients import DIET_EXCLUDED_GROUPS, INGREDIENT_GROUPS, find_main_ingredients
 from models import Meal
 from kosher import KOSHER_CATEGORIES, KOSHER_DISCLAIMER, MEAT_SWAP, dairy_swaps, kosher_category
 from preferences import FoodPreferences
@@ -303,7 +303,8 @@ def filter_meals(meals, max_calories=None, meal_type=None, diet="any", min_prote
         if diet == "kosher":
             if m.get("kosher") not in KOSHER_CATEGORIES:
                 continue
-        elif diet != "any" and diet not in m["tags"]:
+        elif diet != "any" and (diet not in m["tags"]
+                                or DIET_EXCLUDED_GROUPS.get(diet, set()) & set(m.get("main_ingredients", []))):
             continue
         if m.get("protein", 0) < min_protein:
             continue
@@ -553,8 +554,9 @@ def ingredient_group_counts():
 
 def action_food_preferences():
     prefs = load_preferences()
-    print("\nYour favourite foods and foods to avoid")
-    print("Favourites are shown first in searches and picked more often in day plans.")
+    print("\nFoods you love, foods you like and foods to avoid")
+    print("Foods you love are shown first in searches and picked much more often in plans;")
+    print("foods you like are picked a little more often.")
     print("Foods to avoid are left out completely.")
     print("(This uses ingredient lists, so don't rely on it for serious allergies.)\n")
     if not prefs.is_empty:
@@ -568,13 +570,15 @@ def action_food_preferences():
     for i, g in enumerate(groups, 1):
         print(f"  {i:>2}. {g:<17} ({counts[g]:,} recipes)")
 
-    picked = ask_numbers("\nTick your FAVOURITES - enter their numbers, e.g. 1, 5, 9 (Enter to skip): ",
+    picked = ask_numbers("\nTick foods you LOVE - enter their numbers, e.g. 1, 5, 9 (Enter to skip): ",
                          len(groups))
     prefs.add_favourite_groups([groups[i - 1] for i in picked])
+    picked = ask_numbers("Tick foods you LIKE - enter their numbers (Enter to skip): ", len(groups))
+    prefs.add_like_groups([groups[i - 1] for i in picked])
     picked = ask_numbers("Tick foods to AVOID - enter their numbers (Enter to skip): ", len(groups))
     prefs.add_avoid_groups([groups[i - 1] for i in picked])
 
-    prefs.add_favourite_words(input("\nAny other favourite foods? Type them separated by commas,\n"
+    prefs.add_favourite_words(input("\nAny other foods you love? Type them separated by commas,\n"
                                     "e.g. salmon, avocado, lemon (Enter to skip): "))
     prefs.add_avoid_words(input("Any other foods to avoid? e.g. cilantro, olives (Enter to skip): "))
 
@@ -981,7 +985,8 @@ def action_weight_chart():
     if charts:
         path = os.path.join(CHARTS_DIR, "weight.png")
         print("\nOpening your weight chart (close the window to continue)...")
-        charts.weight_chart(log.entries, load_profile(), path)
+        profile = load_profile() or {}
+        charts.weight_chart(log.entries, profile, path, unit=profile.get("units", {}).get("weight", "kg"))
         print(f"Saved to {path}")
 
 

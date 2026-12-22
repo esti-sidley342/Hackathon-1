@@ -1,5 +1,7 @@
 """The main window: sidebar on the left, the current screen on the right."""
 
+import sys
+
 import customtkinter as ctk
 
 from gui import theme as t
@@ -83,8 +85,7 @@ class MealPlannerApp(ctk.CTk):
         ctk.set_appearance_mode("light")
         t.pick_family(self)
         self.title("Meal Planner")
-        self.geometry("1320x840")
-        self.minsize(1180, 760)
+        self._fit_to_screen()
         self.data = data or AppData()
         self.toast = Toast(self)
 
@@ -103,6 +104,17 @@ class MealPlannerApp(ctk.CTk):
         self.current_key = None
         self.data.load_in_background()
         self.show("home")
+
+    def _fit_to_screen(self):
+        """Open at 1320 x 840, or smaller to fit the screen (sizes are before Windows display scaling).
+        On Windows the window starts maximised."""
+        scale = self._get_window_scaling()
+        width = min(1320, int(self.winfo_screenwidth() / scale) - 40)
+        height = min(840, int(self.winfo_screenheight() / scale) - 100)
+        self.geometry(f"{width}x{height}+10+10")
+        self.minsize(min(1100, width), min(680, height))
+        if sys.platform.startswith("win"):
+            self.after(0, lambda: self.state("zoomed"))
 
     def show(self, key):
         screen = self.screens[key]

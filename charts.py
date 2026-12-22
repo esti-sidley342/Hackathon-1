@@ -19,6 +19,7 @@ import pandas as pd
 import seaborn as sns
 
 from calorie_calculator import KCAL_PER_KG
+from units import KG_PER_LB, format_weight
 
 # Colours (validated categorical palette, light mode) and text inks
 BLUE, ORANGE = "#257de0", "#f47230"
@@ -52,34 +53,37 @@ def expected_weekly_change(profile):
     return (profile["daily_limit"] - profile["maintenance"]) * 7 / KCAL_PER_KG
 
 
-def weight_chart(entries, profile=None, path=None, show=True):
-    """entries: [{"date": "2026-12-22", "weight_kg": 68.4}, ...]"""
+def weight_chart(entries, profile=None, path=None, show=True, unit="kg"):
+    """entries: [{"date": "2026-12-22", "weight_kg": 68.4}, ...]
+    unit: "kg", or "st" to draw in pounds (stone and pounds on the latest weight)."""
     if not entries:
         raise ValueError("No weights logged yet.")
     _style()
+    factor, u = (1 / KG_PER_LB, "lb") if unit == "st" else (1, "kg")
     df = pd.DataFrame(entries)
     df["date"] = pd.to_datetime(df["date"])
+    df["weight"] = df["weight_kg"] * factor
     first, last = df.iloc[0], df.iloc[-1]
 
     fig, ax = plt.subplots(figsize=(9, 5))
-    sns.lineplot(data=df, x="date", y="weight_kg", ax=ax, color=BLUE, linewidth=2,
+    sns.lineplot(data=df, x="date", y="weight", ax=ax, color=BLUE, linewidth=2,
                  marker="o", markersize=8, markeredgecolor="white", markeredgewidth=2,
                  label="Your weight")
 
-    lows, highs = [df["weight_kg"].min()], [df["weight_kg"].max()]
+    lows, highs = [df["weight"].min()], [df["weight"].max()]
 
     # Where the calorie target should take you
     per_week = expected_weekly_change(profile)
     if per_week is not None:
         end = max(last["date"], first["date"] + timedelta(weeks=4))
         days = pd.date_range(first["date"], end, freq="D")
-        expected = first["weight_kg"] + per_week * (days - first["date"]).days / 7
+        expected = first["weight"] + per_week * factor * (days - first["date"]).days / 7
         ax.plot(days, expected, color=ORANGE, linewidth=2, linestyle="--",
-                label=f"Expected with your target ({per_week:+.2f} kg/week)")
+                label=f"Expected with your target ({per_week * factor:+.2f} {u}/week)")
         lows.append(expected.min())
         highs.append(expected.max())
 
-    pad = max(1.5, (max(highs) - min(lows)) * 0.15)
+    pad = max(1.5 * factor, (max(highs) - min(lows)) * 0.15)
     y_min, y_max = min(lows) - pad, max(highs) + pad
     ax.set_ylim(y_min, y_max)
 
@@ -88,8 +92,8 @@ def weight_chart(entries, profile=None, path=None, show=True):
     note = ""
     if profile and profile.get("height_cm"):
         h = profile["height_cm"] / 100
-        low, high = HEALTHY_BMI[0] * h * h, HEALTHY_BMI[1] * h * h
-        text = f"Healthy range for your height: {low:.0f}-{high:.0f} kg (BMI 18.5-24.9)"
+        low, high = HEALTHY_BMI[0] * h * h * factor, HEALTHY_BMI[1] * h * h * factor
+        text = f"Healthy range for your height: {low:.0f}-{high:.0f} {u} (BMI 18.5-24.9)"
         if low < y_max and high > y_min:
             ax.axhspan(low, high, color=BAND, alpha=0.15, linewidth=0, label=text)
         else:
@@ -97,18 +101,18 @@ def weight_chart(entries, profile=None, path=None, show=True):
             note = f"{text} - {where} this chart"
 
     # Direct label on the latest weight
-    change = last["weight_kg"] - first["weight_kg"]
-    label = f"{last['weight_kg']:.1f} kg"
+    change = last["weight"] - first["weight"]
+    label = format_weight(last["weight_kg"], unit) if unit == "st" else f"{last['weight_kg']:.1f} kg"
     if len(df) > 1:
-        label += f"  ({change:+.1f} kg)"
-    ax.annotate(label, (last["date"], last["weight_kg"]), xytext=(10, 10),
+        label += f"  ({change:+.1f} {u})"
+    ax.annotate(label, (last["date"], last["weight"]), xytext=(10, 10),
                 textcoords="offset points", color=TEXT, fontsize=10, fontweight="bold")
 
     since = first["date"].strftime("%d %b %Y")
     if note:
         ax.text(0, 1.02, note, transform=ax.transAxes, color=TEXT_2, fontsize=9, va="bottom")
     ax.set_xlabel("")
-    ax.set_ylabel("Weight (kg)")
+    ax.set_ylabel(f"Weight ({u})")
     # Weekly ticks (on Mondays) for up to ~4 months, monthly after that
     span_weeks = max(1, (ax.get_xlim()[1] - ax.get_xlim()[0]) / 7)
     if span_weeks <= 18:

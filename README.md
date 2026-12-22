@@ -14,13 +14,13 @@ A sidebar takes you to each screen:
 | Screen | What you can do |
 |---|---|
 | **Home** | Today's date, your daily target, today's meals (from this week's plan or meals you added), your latest weight, a reminder when meals are waiting for a rating, and this week's dinners with leftovers marked |
-| **My profile & target** | Enter your gender, height, weight and age, how active your day is, and each type of exercise you do (add, edit or remove). See your BMR, exercise calories per day, maintenance calories and BMI; choose lose weight / maintain / bulk up and how fast; see your daily target, your safe range on a bar, why a target was raised or lowered, your limit per meal and suggested protein. Saved automatically |
-| **Food preferences** | Your usual diet (any, vegetarian, vegan, gluten-free, kosher), Favourite / Avoid buttons for each main ingredient (most common first, with recipe counts), and other favourite foods and foods to avoid as tags. Shows how many meals are left after the foods you avoid |
+| **My profile & target** | Enter your gender, height (cm, or feet and inches), weight (kg, or stone and pounds) and age, how active your day is, and each type of exercise you do (add, edit or remove). See your BMR, exercise calories per day, maintenance calories and BMI; choose lose weight / maintain / bulk up and how fast; see your daily target, your safe range on a bar, why a target was raised or lowered, your limit per meal and suggested protein. Saved automatically |
+| **Food preferences** | Your usual diet (any, vegetarian, vegan, gluten-free, kosher), Love / Like / Avoid buttons for each main ingredient (most common first, with recipe counts; only foods your diet allows are offered - no pork for kosher, no meat or fish for vegetarian, and no meat, fish, eggs or dairy for vegan; vegetarian and vegan also offer meat substitutes), and other foods you love or want to avoid as tags. Shows how many meals are left after the foods you avoid |
 | **Find meals** | Search by name or ingredient, meal, calorie limit (starts at your limit for that meal), diet and minimum protein. Favourites come first, with the reason each one was suggested. *Add to today*, *Surprise me*, or *Plan just today* for a full day |
 | **Weekly plan** | Choose calories, diet, variety (a different meal every day, or some repeats with how many breakfasts, lunches and dinners) and how many people. Review the week: click any meal to swap it (5 alternatives at a time, and say why you don't want it), get new snacks for a day, or build a whole new week. *Accept week* saves it and can add it to your food history |
 | **Shopping list** | The accepted week's list in supermarket sections, with tick boxes that are remembered, *Print* and *Save as file* |
 | **Rate meals** | Rate last week's meals 1-5 (the scale is shown at the top) and see what the app has learned about your tastes |
-| **My charts** | Log this week's weight, see your recent weights, and the weight and most-eaten-foods charts |
+| **My charts** | Log this week's weight, see your recent weights, and the weight and most-eaten-foods charts. Weights use the unit you chose on your profile (the chart is drawn in pounds if you use stone and pounds) |
 | **Food insights** | Four findings from the Food.com analysis, with their charts, statistics and how the planner uses each one, plus the "cooks go in streaks" patterns. *Open the full analysis* opens the notebook's results in your browser |
 
 The recipes load in the background when the app starts, so the window opens straight away. The accepted week is saved to `my_weekly_plan.json`, and meals added for today to `my_today.json` (neither is uploaded to GitHub).
@@ -35,7 +35,7 @@ The recipes load in the background when the app starts, so the window opens stra
   - never below 1,200 kcal a day for women or 1,500 for men, and never more than 25% below maintenance
   - never more than 500 kcal, or 20%, above maintenance when bulking
   - weight loss is blocked if your BMI is under 18.5, and there's a warning about bulking if it's 30 or over
-- **Favourite foods and foods to avoid**: tick main ingredients from a list ordered by how common they are in the recipes (chicken, fish & seafood, mushrooms, nuts...), and type any other foods as free text (e.g. "cilantro, olives"). Foods to avoid are left out of every search and plan; meals with your favourites are shown first in searches and are 5 times more likely to be picked in day plans. (This is based on ingredient lists, so don't rely on it for serious allergies.)
+- **Foods you love, like and want to avoid**: mark main ingredients from a list ordered by how common they are in the recipes (chicken, fish & seafood, mushrooms, nuts...) as **love**, **like** or **avoid**, and type any other foods you love or want to avoid as free text (e.g. "cilantro, olives"). Foods to avoid are left out of every search and plan; meals with foods you love are shown first in searches and are 5 times more likely to be picked in plans, and meals with foods you like are twice as likely. (This is based on ingredient lists, so don't rely on it for serious allergies.)
 - **Find meals under a calorie limit**: filter by meal type (breakfast, lunch, dinner, snack), diet (vegetarian, vegan, gluten-free, kosher), minimum protein and a keyword or ingredient (e.g. "chicken"). Results are shown 15 at a time, or the app can pick one at random.
 - **Build a full-day plan**: breakfast, lunch, dinner and up to two snacks, chosen to get as close as possible to your daily target without going over.
 - **Kosher diet option**: every recipe is classified as **meat**, **dairy**, **parve**, **meat (swap dairy)** or **not kosher** from its ingredients. The kosher diet leaves out pork, shellfish, other non-kosher animals, gelatin, and meat cooked with fish. Meat recipes that use dairy are kept, with a parve swap suggested for each dairy ingredient (butter -> margarine, cream -> parve cream, milk -> soy/oat/almond milk, cheese -> parve cheese...), and the swaps are used in the weekly shopping list in their own "Dairy-free (parve) swaps" section. Meat and dairy meals can be eaten on the same day. Each meal shows its category. **Kosher labels are a guide only**: they're worked out from ingredient names and can be wrong, so the app reminds you - when you choose the kosher diet, under kosher results and plans, and on the shopping list - that it's up to you to check the kosher status of every ingredient and product.
@@ -116,6 +116,7 @@ Open it with `jupyter notebook analysis.ipynb` (run `prepare_dataset.py` and `pr
 |---|---|
 | `desktop_app.py` | Starts the desktop app |
 | `gui/` | The desktop app: `app.py` (window and sidebar), `base.py` (the `Screen` base class every screen inherits from), `data.py` (loads and saves everything, reusing the backend), `widgets.py` (cards, buttons, dialogs), `theme.py` (colours and fonts) and `screens/` (one file per screen) |
+| `units.py` | Converts between cm and feet/inches, and kg and stone/pounds (everything is stored in cm and kg) |
 | `plan_store.py` | `SavedWeek` and `TodayMeals` classes: save the accepted week (with shopping list ticks) and today's meals |
 | `insights/` | Charts and the exported analysis shown on the Food insights screen |
 | `meal_planner.py` | The command-line app: menus, meal search and day plans |
@@ -137,7 +138,7 @@ Open it with `jupyter notebook analysis.ipynb` (run `prepare_dataset.py` and `pr
 | `ingredients.py` | Main-ingredient groups and matching, shared by the app and the data preparation |
 | `prepare_dataset.py` | One-time clean-up of the Food.com dataset, using pandas and numpy |
 | `requirements.txt` | Packages needed for the desktop app, charts, data preparation and notebook |
-| `test_desktop_app.py`, `test_plan_store.py`, `test_exercise.py`, `test_household.py`, `test_review.py`, `test_calorie_calculator.py`, `test_preferences.py`, `test_weekly_plan.py`, `test_kosher.py`, `test_tracking.py`, `test_ratings.py`, `test_models.py`, `test_patterns.py` | Automated tests |
+| `test_units.py`, `test_desktop_app.py`, `test_plan_store.py`, `test_exercise.py`, `test_household.py`, `test_review.py`, `test_calorie_calculator.py`, `test_preferences.py`, `test_weekly_plan.py`, `test_kosher.py`, `test_tracking.py`, `test_ratings.py`, `test_models.py`, `test_patterns.py` | Automated tests |
 
 ## How to run
 
@@ -166,6 +167,7 @@ python -m unittest -v
 ## Data notes
 
 - Calories are per serving, as listed on Food.com.
+- Plant-based foods aren't counted as the animal food they replace: "vegetarian ground beef", "soy chorizo", seitan and veggie burgers are **meat substitutes**, and vegan egg replacers, plant milks (soy, oat, almond...), vegan cheese and soy yogurt don't count as eggs or dairy. Because Food.com's diet tags are sometimes wrong, the vegetarian diet also leaves out any recipe that contains meat or fish, and the vegan diet any that contains meat, fish, eggs or dairy (e.g. a "vegan" salad topped with feta). After changing `ingredients.py`, run `prepare_dataset.py` again to update the recipe file.
 - Food.com lists ingredient names without quantities, so the shopping list shows how many recipes and meals each item is for rather than amounts.
 - Food.com gives protein as a percentage of the daily value; `prepare_dataset.py` converts it to grams using a daily value of 50 g.
 - Meal types come from Food.com's tags (breakfast/brunch, lunch, snacks, main-dish → dinner). Recipes without one of these tags, or with unrealistic calorie or protein values, are left out.

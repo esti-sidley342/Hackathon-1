@@ -8,8 +8,10 @@ from exercise import EXERCISE_TYPES, LIFESTYLES, PROTEIN_ACTIVE, Exercise, Exerc
 from gui import theme as t
 from gui.base import Screen
 from gui.widgets import (Card, Dialog, StatCard, entry, field, fmt, label, option_menu, primary_button,
-                         secondary_button, segmented, small_button)
+                         secondary_button, segmented, small_button, small_segmented)
 from meal_planner import MEAL_TYPES
+from units import (HEIGHT_UNITS, WEIGHT_UNITS, cm_to_ft_in, format_height, format_weight, ft_in_to_cm,
+                   kg_to_st_lb, st_lb_to_kg)
 
 GOALS = [("Lose weight", "lose"), ("Maintain", "maintain"), ("Bulk up", "bulk")]
 LIMITS = {"height": (120, 230, "Height", "cm"), "weight": (30, 300, "Weight", "kg"), "age": (18, 100, "Age", "years")}
@@ -47,21 +49,32 @@ class ProfileScreen(Screen):
         self.gender = segmented(card, ["Male", "Female"], value="Female")
         self.gender.grid(row=2, column=0, sticky="we", padx=22, pady=(4, 12))
 
+        # Height and weight, each with a switch between metric and imperial units
         row = ctk.CTkFrame(card, fg_color="transparent")
         row.grid(row=3, column=0, sticky="we", padx=22)
-        self.inputs = {}
-        for i, key in enumerate(("height", "weight", "age")):
-            row.grid_columnconfigure(i, weight=1, uniform="inputs")
+        row.grid_columnconfigure((0, 1), weight=1, uniform="inputs")
+        self.units = {"height": "cm", "weight": "kg"}
+        self.unit_switch, self.unit_boxes, self.inputs = {}, {}, {}
+        for i, (key, title, options) in enumerate((("height", "Height", HEIGHT_UNITS),
+                                                   ("weight", "Weight", WEIGHT_UNITS))):
             box = ctk.CTkFrame(row, fg_color="transparent")
-            box.grid(row=0, column=i, sticky="we", padx=(0 if i == 0 else 6, 0 if i == 2 else 6))
-            unit = {"height": " (cm)", "weight": " (kg)", "age": ""}[key]
-            field(box, LIMITS[key][2] + unit).pack(anchor="w")
-            e = entry(box)
-            e.pack(fill="x", pady=(4, 0))
-            e.bind("<Return>", lambda _: self.calculate(save=True))
-            self.inputs[key] = e
-        self.bmi = label(card, "", 13, color=t.TEXT_2)
-        self.bmi.grid(row=4, column=0, sticky="w", padx=22, pady=(6, 6))
+            box.grid(row=0, column=i, sticky="we", padx=(0, 8) if i == 0 else (8, 0))
+            box.grid_columnconfigure(0, weight=1)
+            field(box, title).grid(row=0, column=0, sticky="w")
+            switch = small_segmented(box, list(options.values()),
+                                     command=lambda text, k=key, o=options: self._unit_changed(k, o, text))
+            switch.grid(row=0, column=1, sticky="e")
+            holder = ctk.CTkFrame(box, fg_color="transparent")
+            holder.grid(row=1, column=0, columnspan=2, sticky="we", pady=(4, 0))
+            self.unit_switch[key], self.unit_boxes[key] = switch, holder
+        age_row = ctk.CTkFrame(card, fg_color="transparent")
+        age_row.grid(row=4, column=0, sticky="we", padx=22, pady=(10, 6))
+        field(age_row, "Age").pack(side="left")
+        self.inputs["age"] = [entry(age_row, width=70)]
+        self.inputs["age"][0].pack(side="left", padx=(10, 0))
+        self.inputs["age"][0].bind("<Return>", lambda _: self.calculate(save=True))
+        self.bmi = label(age_row, "", 13, color=t.TEXT_2)
+        self.bmi.pack(side="right")
 
         field(card, "Outside exercise, how active is your day?").grid(row=5, column=0, sticky="w", padx=22, pady=(6, 0))
         self.lifestyle = option_menu(card, [name for name, _ in LIFESTYLES], width=300,
@@ -170,10 +183,16 @@ class ProfileScreen(Screen):
     def refresh(self):
         p = self.data.profile
         self.gender.set("Male" if p.get("gender") == "male" else "Female")
-        for key, saved in (("height", p.get("height_cm")), ("weight", p.get("weight_kg")), ("age", p.get("age"))):
-            self.inputs[key].delete(0, "end")
-            if saved:
-                self.inputs[key].insert(0, f"{saved:g}")
+        saved_units = p.get("units", {})
+        self.units = {"height": "ft" if saved_units.get("height") == "ft" else "cm",
+                      "weight": "st" if saved_units.get("weight") == "st" else "kg"}
+        self.unit_switch["height"].set(HEIGHT_UNITS[self.units["height"]])
+        self.unit_switch["weight"].set(WEIGHT_UNITS[self.units["weight"]])
+        self._make_inputs("height", p.get("height_cm"))
+        self._make_inputs("weight", p.get("weight_kg"))
+        self.inputs["age"][0].delete(0, "end")
+        if p.get("age"):
+            self.inputs["age"][0].insert(0, str(p["age"]))
         self.routine = ExerciseRoutine.from_dict(p.get("routine"))
         if "routine" not in p and p.get("activity") in dict(LIFESTYLES):
             self.routine.lifestyle = p["activity"]
@@ -208,11 +227,60 @@ class ProfileScreen(Screen):
 
     # ---------- exercise ----------
     def _weight(self):
+        w, _ = self._read_metric("weight")
+        return w
+
+    # ---------- units ----------
+    def _make_inputs(self, key, metric_value=None):
+        """Show one box (cm / kg) or two (ft + in / st + lb), filled in from a value in cm or kg."""
+        holder = self.unit_boxes[key]
+        for w in holder.winfo_children():
+            w.destroy()
+        unit = self.units[key]
+        if unit in ("ft", "st"):
+            parts = (("ft", "in") if unit == "ft" else ("st", "lb"))
+            values = (cm_to_ft_in if unit == "ft" else kg_to_st_lb)(metric_value) if metric_value else ("", "")
+        else:
+            parts = (unit,)
+            values = (f"{metric_value:g}",) if metric_value else ("",)
+        self.inputs[key] = []
+        for i, (part, value) in enumerate(zip(parts, values)):
+            holder.grid_columnconfigure(i * 2, weight=1)
+            e = entry(holder, f"{value:g}" if isinstance(value, (int, float)) else value, width=60)
+            e.grid(row=0, column=i * 2, sticky="we")
+            e.bind("<Return>", lambda _: self.calculate(save=True))
+            label(holder, part, 12, color=t.MUTED).grid(row=0, column=i * 2 + 1, padx=(4, 8 if i == 0 else 0))
+            self.inputs[key].append(e)
+
+    def _unit_changed(self, key, options, text):
+        current, _ = self._read_metric(key)            # keep what's typed, converted
+        self.units[key] = next(k for k, v in options.items() if v == text)
+        self._make_inputs(key, current)
+        self.data.update_profile(units=dict(self.units))
+
+    def _read_metric(self, key):
+        """(value in cm / kg, error message). Blank inches or pounds count as 0."""
+        low, high, name, unit = LIMITS[key]
+        raws = [e.get().strip() for e in self.inputs[key]]
+        if not raws[0]:
+            return None, f"Please enter your {name.lower()}."
         try:
-            w = float(self.inputs["weight"].get())
-            return w if 30 <= w <= 300 else None
+            numbers = [float(r) if r else 0.0 for r in raws]
+            if key == "height" and self.units["height"] == "ft":
+                value = ft_in_to_cm(*numbers)
+            elif key == "weight" and self.units["weight"] == "st":
+                value = st_lb_to_kg(*numbers)
+            else:
+                value = numbers[0]
         except ValueError:
-            return None
+            return None, f"{name} must be a number."
+        if not low <= value <= high:
+            if key == "height" and self.units["height"] == "ft":
+                return None, f"Height must be between {format_height(low, 'ft')} and {format_height(high, 'ft')}."
+            if key == "weight" and self.units["weight"] == "st":
+                return None, f"Weight must be between {format_weight(low, 'st')} and {format_weight(high, 'st')}."
+            return None, f"{name} must be between {low} and {high} {unit}."
+        return value, ""
 
     def _show_exercises(self, weight):
         for w in self.exercise_list.winfo_children():
@@ -249,14 +317,10 @@ class ProfileScreen(Screen):
     # ---------- the calculation ----------
     def _read_inputs(self):
         values = {}
-        for key, (low, high, name, unit) in LIMITS.items():
-            raw = self.inputs[key].get().strip()
-            try:
-                value = float(raw)
-            except ValueError:
-                return None, f"Please enter your {name.lower()}." if not raw else f"{name} must be a number."
-            if not low <= value <= high:
-                return None, f"{name} must be between {low} and {high} {unit}."
+        for key in LIMITS:
+            value, error = self._read_metric(key)
+            if value is None:
+                return None, error
             values[key] = value
         values["age"] = int(values["age"])
         return values, ""
@@ -349,7 +413,7 @@ class ProfileScreen(Screen):
 
         if save:
             self.data.update_profile(
-                gender=gender, height_cm=h, weight_kg=w, age=age, activity=self.routine.lifestyle,
+                units=dict(self.units), gender=gender, height_cm=h, weight_kg=w, age=age, activity=self.routine.lifestyle,
                 routine=self.routine.to_dict(), exercise_kcal=base["exercise"], protein_g=[low, high],
                 bmi=base["bmi"], maintenance=base["maintenance"], goal=goal, pace=pace_label,
                 daily_limit=result["target"], safe_min=result["minimum"], safe_max=result["maximum"],

@@ -57,12 +57,22 @@ class DesktopAppTest(unittest.TestCase):
             profile = app.screens["profile"]
             app.show("profile")
             for key, value in (("height", "165"), ("weight", "72"), ("age", "32")):
-                profile.inputs[key].delete(0, "end")
-                profile.inputs[key].insert(0, value)
+                profile.inputs[key][0].delete(0, "end")
+                profile.inputs[key][0].insert(0, value)
             profile.gender.set("Female")
             profile.calculate(save=True)
             self.assertEqual(self.mp.load_profile()["gender"], "female")
             self.assertIn("kcal", app.sidebar.limit.cget("text"))
+            # Switching to feet and inches / stone and pounds keeps the same height and weight
+            profile._unit_changed("height", {"cm": "cm", "ft": "ft in"}, "ft in")
+            profile._unit_changed("weight", {"kg": "kg", "st": "st lb"}, "st lb")
+            self.assertEqual([e.get() for e in profile.inputs["height"]], ["5", "5"])
+            self.assertEqual([e.get() for e in profile.inputs["weight"]], ["11", "4.7"])
+            profile.calculate(save=True)
+            saved = self.mp.load_profile()
+            self.assertAlmostEqual(saved["height_cm"], 165, delta=0.2)
+            self.assertAlmostEqual(saved["weight_kg"], 72, delta=0.1)
+            self.assertEqual(saved["units"], {"height": "ft", "weight": "st"})
         finally:
             app.destroy()
 

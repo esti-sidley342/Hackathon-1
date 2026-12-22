@@ -178,6 +178,9 @@ class Recommender:
         matches = self.preferences.favourite_matches(meal)
         if matches:
             return f"has your favourite {matches[0].lower()}"
+        liked = self.preferences.like_matches(meal) if hasattr(self.preferences, "like_matches") else []
+        if liked:
+            return f"has {liked[0].lower()}, which you like"
         if meal["name"] in self._made_next:
             return f"Food.com cooks often make this after {self._made_next[meal['name']]}"
         if self.taste_score(meal) > 0.5:

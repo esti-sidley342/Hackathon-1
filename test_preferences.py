@@ -37,6 +37,35 @@ class TestIngredientGroups(unittest.TestCase):
         self.assertFalse(word_regex("egg").search("eggplant"))
 
 
+class TestPlantBased(unittest.TestCase):
+    def test_meat_substitutes_are_not_meat(self):
+        self.assertEqual(find_main_ingredients(["vegetarian ground beef"]), ["Meat substitutes"])
+        self.assertEqual(find_main_ingredients(["soy chorizo"]), ["Meat substitutes"])
+        self.assertEqual(find_main_ingredients(["seitan", "veggie burgers"]), ["Meat substitutes"])
+        self.assertEqual(find_main_ingredients(["vegetarian chicken broth"]), [])     # a broth, not a substitute
+        self.assertEqual(find_main_ingredients(["chicken breasts", "soy sauce"]), ["Chicken"])
+        self.assertEqual(find_main_ingredients(["imitation crabmeat"]), ["Fish & seafood"])  # made from fish
+
+    def test_vegan_eggs_and_plant_milks_are_not_eggs_or_dairy(self):
+        self.assertEqual(find_main_ingredients(["vegan egg substitute", "flax egg"]), [])
+        self.assertEqual(find_main_ingredients(["soy yogurt", "oat milk", "vegan cheese", "soymilk"]), [])
+        self.assertEqual(find_main_ingredients(["butter", "vegan cheese"]), ["Dairy & cheese"])
+        self.assertEqual(find_main_ingredients(["eggs", "milk"]), ["Eggs", "Dairy & cheese"])
+        self.assertEqual(find_main_ingredients(["vegetarian cheddar cheese"]), ["Dairy & cheese"])
+        self.assertEqual(find_main_ingredients(["creamy peanut butter"]), ["Nuts"])
+
+    def test_diets_drop_mislabelled_recipes(self):
+        from meal_planner import filter_meals
+        tagged = lambda name, ingredients: {**meal(name, ingredients), "tags": ["vegetarian", "vegan"],
+                                            "main_ingredients": find_main_ingredients(ingredients)}
+        salad = tagged("Bean salad", ["black beans", "feta"])
+        burger = tagged("Veggie burger", ["veggie burger", "soy cheese", "vegan egg substitute"])
+        tuna = tagged("Sushi salad", ["tuna", "rice"])
+        self.assertEqual([m["name"] for m in filter_meals([salad, burger, tuna], diet="vegan")], ["Veggie burger"])
+        self.assertCountEqual([m["name"] for m in filter_meals([salad, burger, tuna], diet="vegetarian")],
+                              ["Veggie burger", "Bean salad"])
+
+
 class TestFoodPreferences(unittest.TestCase):
     def test_avoid_group(self):
         prefs = FoodPreferences(avoid_groups=["Fish & seafood"])
@@ -82,6 +111,25 @@ class TestFoodPreferences(unittest.TestCase):
     def test_empty(self):
         self.assertTrue(FoodPreferences().is_empty)
         self.assertTrue(FoodPreferences().allows(SALMON))
+
+    def test_love_like_and_avoid_weights(self):
+        prefs = FoodPreferences(like_groups=["Fish & seafood"])
+        self.assertEqual(prefs.like_matches(SALMON), ["Fish & seafood"])
+        self.assertEqual(prefs.weight(SALMON), FoodPreferences.LIKE_WEIGHT)
+        self.assertFalse(prefs.is_empty)
+        prefs.add_favourite_groups(["Fish & seafood"])          # love replaces like
+        self.assertEqual(prefs.like_groups, [])
+        self.assertEqual(prefs.weight(SALMON), FoodPreferences.FAVOURITE_WEIGHT)
+        prefs.add_like_groups(["Fish & seafood"])                # and like replaces love
+        self.assertEqual(prefs.favourite_groups, [])
+        prefs.add_avoid_groups(["Fish & seafood"])
+        self.assertEqual(prefs.like_groups, [])
+        self.assertFalse(prefs.allows(SALMON))
+
+    def test_like_is_saved(self):
+        prefs = FoodPreferences(["Rice"], ["Pork"], like_groups=["Chicken"])
+        self.assertEqual(FoodPreferences.from_dict(prefs.to_dict()).like_groups, ["Chicken"])
+        self.assertEqual(FoodPreferences.from_dict({"favourite_groups": ["Rice"]}).like_groups, [])  # older files
 
 
 if __name__ == "__main__":
