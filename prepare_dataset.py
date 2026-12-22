@@ -5,7 +5,7 @@ Prepare the Food.com dataset for the meal planner (pandas + numpy version).
 Reads data/RAW_recipes.csv (from Kaggle: "Food.com Recipes and User Interactions")
 and writes data/recipes_clean.csv with one row per usable recipe:
 
-    id, name, type, calories, protein, tags, ingredients, main_ingredients, minutes
+    id, name, type, calories, protein, tags, ingredients, main_ingredients, kosher, minutes
 
 Steps:
   1. Load the raw CSV with pandas
@@ -15,7 +15,8 @@ Steps:
   5. Drop non-meals (desserts, drinks, sauces) and calorie / protein outliers
   6. Check the vegetarian / vegan / gluten-free tags against the ingredients
   7. Feature engineering: tag each recipe's main ingredient groups
-  8. Save the cleaned file and print a summary, including an IQR outlier check
+  8. Feature engineering: kosher category (meat / dairy / parve / not kosher)
+  9. Save the cleaned file and print a summary, including an IQR outlier check
 
 Requires pandas and numpy:  pip install pandas numpy
 Run once:  python prepare_dataset.py
@@ -30,6 +31,7 @@ import numpy as np
 import pandas as pd
 
 from ingredients import GROUP_PATTERNS
+from kosher import kosher_category
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 RAW_FILE = os.path.join(HERE, "data", "RAW_recipes.csv")
@@ -189,9 +191,12 @@ def main():
         groups[group] = checked.str.contains(keywords)
     df["main_ingredients"] = groups.dot(pd.Index(groups.columns) + ";").str.rstrip(";")
 
-    # ---- 8. Save and summarise ----
+    # ---- 8. Feature: kosher category (meat / dairy / parve / not kosher) ----
+    df["kosher"] = df["ingredients_list"].map(lambda ing: kosher_category(ing)[0])
+
+    # ---- 9. Save and summarise ----
     clean = df[["id", "name", "type", "calories", "protein", "tags", "ingredients",
-                "main_ingredients", "minutes"]]
+                "main_ingredients", "kosher", "minutes"]]
     clean.to_csv(CLEAN_FILE, index=False)
 
     print(f"\nDone. Kept {len(clean):,} recipes, skipped {total - len(clean):,}.")
@@ -211,6 +216,9 @@ def main():
 
     diet_counts = {t: int(clean["tags"].str.contains(t, regex=False).sum()) for t in DIET_TAGS}
     print(f"\nDiet tags: {diet_counts}")
+
+    print("\nKosher categories:")
+    print(clean["kosher"].value_counts().to_string())
 
     print("\nMost common main ingredients:")
     share = groups.loc[clean.index].mean().sort_values(ascending=False)

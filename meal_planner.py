@@ -27,7 +27,10 @@ from collections import Counter
 from functools import reduce
 
 from ingredients import INGREDIENT_GROUPS, find_main_ingredients
+from kosher import KOSHER_CATEGORIES, MEAT_SWAP, dairy_swaps, kosher_category
 from preferences import FoodPreferences
+from shopping_list import ShoppingList
+from weekly_plan import EveryDayDifferent, SomeRepeats, WeeklyPlanner
 from calorie_calculator import (
     ACTIVITY_LEVELS, GOAL_LABELS, GOAL_PACES,
     calculate_goal_target, estimate_maintenance, goal_allowed, meal_limits,
@@ -130,11 +133,12 @@ MEALS = [
 ]
 
 MEAL_TYPES = ["breakfast", "lunch", "dinner", "snack"]
-DIETS = ["any", "vegetarian", "vegan", "gluten-free"]
+DIETS = ["any", "vegetarian", "vegan", "gluten-free", "kosher"]
 HERE = os.path.dirname(os.path.abspath(__file__))
 CUSTOM_FILE = os.path.join(HERE, "my_meals.json")
 DATASET_FILE = os.path.join(HERE, "data", "recipes_clean.csv")
 PROFILE_FILE = os.path.join(HERE, "my_profile.json")
+WEEK_FILE = os.path.join(HERE, "my_weekly_plan.txt")
 PAGE_SIZE = 15          # how many results to show at a time
 _dataset_cache = None
 
@@ -161,6 +165,7 @@ def load_dataset():
                 "tags": [t for t in row["tags"].split(";") if t],
                 "ingredients": [i for i in row["ingredients"].split(";") if i],
                 "main_ingredients": [g for g in row.get("main_ingredients", "").split(";") if g],
+                "kosher": row.get("kosher") or kosher_category(row["ingredients"].split(";"))[0],
                 "minutes": int(row["minutes"] or 0),
             })
     return _dataset_cache
@@ -190,6 +195,8 @@ def all_meals():
     for m in meals:   # built-in and custom meals don't have this column yet
         if "main_ingredients" not in m:
             m["main_ingredients"] = find_main_ingredients(m.get("ingredients", []))
+        if "kosher" not in m:
+            m["kosher"] = kosher_category(m.get("ingredients", []))[0]
     return meals
 
 
@@ -237,7 +244,10 @@ def filter_meals(meals, max_calories=None, meal_type=None, diet="any", min_prote
             continue
         if meal_type and m["type"] != meal_type:
             continue
-        if diet != "any" and diet not in m["tags"]:
+        if diet == "kosher":
+            if m.get("kosher") not in KOSHER_CATEGORIES:
+                continue
+        elif diet != "any" and diet not in m["tags"]:
             continue
         if m.get("protein", 0) < min_protein:
             continue
@@ -298,11 +308,15 @@ def build_day_plan(daily_target, diet="any", attempts=3000, preferences=None):
 # ----------------------------------------------------------------------
 # Display helpers
 # ----------------------------------------------------------------------
-def show_meal(m, index=None, details=True, preferences=None):
+def show_meal(m, index=None, details=True, preferences=None, kosher=False):
     prefix = f"{index:>2}. " if index is not None else "  - "
-    tags = f" [{', '.join(m['tags'])}]" if m["tags"] else ""
+    tag_list = m["tags"] + ([f"kosher - {m['kosher']}"] if kosher else [])
+    tags = f" [{', '.join(tag_list)}]" if tag_list else ""
     minutes = f", {m['minutes']} min" if m.get("minutes") else ""
     print(f"{prefix}{m['name']}  -  {m['calories']} kcal, {m.get('protein', 0)} g protein{minutes}{tags}")
+    if kosher and m.get("kosher") == MEAT_SWAP:
+        swaps = "; ".join(f"{a} -> {b}" for a, b in dairy_swaps(m.get("ingredients", [])))
+        print(f"      Kosher swaps: {swaps}")
     favourites = preferences.favourite_matches(m) if preferences else []
     if favourites:
         print(f"      * Has your favourites: {', '.join(favourites)}")
@@ -312,12 +326,12 @@ def show_meal(m, index=None, details=True, preferences=None):
         print(f"      Ingredients: {shown}")
 
 
-def show_plan(plan, target, preferences=None):
+def show_plan(plan, target, preferences=None, kosher=False):
     print("\n=========== Your meal plan ===========")
     order = {t: i for i, t in enumerate(MEAL_TYPES)}
     for m in sorted(plan, key=lambda m: order[m["type"]]):
         print(f"\n{m['type'].upper()}")
-        show_meal(m, preferences=preferences)
+        show_meal(m, preferences=preferences, kosher=kosher)
     total = sum(m["calories"] for m in plan)
     protein = sum(m.get("protein", 0) for m in plan)
     print("\n--------------------------------------")
@@ -512,7 +526,7 @@ def action_find_meals():
         page = sorted(results[start:start + PAGE_SIZE], key=lambda m: m["calories"])
         print()
         for i, m in enumerate(page, start + 1):
-            show_meal(m, i, preferences=prefs)
+            show_meal(m, i, preferences=prefs, kosher=diet == "kosher")
         start += PAGE_SIZE
         if start >= len(results) or \
                 input(f"\nShow {PAGE_SIZE} more? (y/n): ").strip().lower() != "y":
@@ -521,12 +535,13 @@ def action_find_meals():
     if input("\nPick one at random for me? (y/n): ").strip().lower() == "y":
         print("\nTry this:")
         show_meal(random.choices(results, weights=list(map(prefs.weight, results)))[0],
-                  preferences=prefs)
+                  preferences=prefs, kosher=diet == "kosher")
 
 
-def action_day_plan():
+def ask_daily_target():
+    """Ask for a daily calorie target, defaulting to the user's saved limit and
+    keeping it inside their safe range."""
     profile = load_profile()
-    prefs = load_preferences()
     if profile and "daily_limit" in profile:
         target = ask_int(f"\nDaily calorie target (Enter for your limit of {profile['daily_limit']}): ",
                          minimum=500, allow_blank=True) or profile["daily_limit"]
@@ -536,18 +551,67 @@ def action_day_plan():
             print(f"  {target} kcal is outside your safe range of {low}-{high} kcal.")
             print(f"  Using {safe} kcal instead.")
             target = safe
-    else:
-        print("\nTip: use 'Calculate my daily calorie limit' to work out your target.")
-        target = ask_int("Daily calorie target (e.g. 1800): ", minimum=500)
+        return target
+    print("\nTip: use 'Calculate my daily calorie limit' to work out your target.")
+    return ask_int("Daily calorie target (e.g. 1800): ", minimum=500)
+
+
+def action_day_plan():
+    prefs = load_preferences()
+    target = ask_daily_target()
     diet = ask_choice("Diet?", DIETS)
     while True:
         plan, error = build_day_plan(target, diet, preferences=prefs)
         if error:
             print("\n" + error)
             return
-        show_plan(plan, target, preferences=prefs)
+        show_plan(plan, target, preferences=prefs, kosher=diet == "kosher")
         if input("\nGenerate a different plan? (y/n): ").strip().lower() != "y":
             break
+
+
+def ask_schedule():
+    choice = ask_choice("\nHow much variety do you want?",
+                        ["A different meal every day",
+                         "Some repeats - cook once, eat leftovers the next day"])
+    if choice.startswith("A different"):
+        return EveryDayDifferent()
+    print("\nHow many DIFFERENT recipes for each meal over the 7 days? (1-7)")
+    counts = {}
+    for t in ["breakfast", "lunch", "dinner"]:
+        default = SomeRepeats.DEFAULTS[t]
+        n = ask_int(f"  {t.capitalize()} (Enter for {default}): ", minimum=1, allow_blank=True) or default
+        counts[t] = min(n, 7)
+    return SomeRepeats(counts)
+
+
+def action_weekly_plan():
+    prefs = load_preferences()
+    target = ask_daily_target()
+    diet = ask_choice("Diet?", DIETS)
+    schedule = ask_schedule()
+
+    meals = all_meals()
+    pools = {t: filter_meals(meals, meal_type=t, diet=diet, preferences=prefs) for t in MEAL_TYPES}
+    print("\nPlanning your week...")
+    while True:
+        try:
+            plan = WeeklyPlanner(pools, target, schedule, prefs, kosher=diet == "kosher").build()
+        except ValueError as error:
+            print(f"\n{error}")
+            return
+        print("\n" + plan.to_text(prefs))
+        if input("\nTry a different week? (y/n): ").strip().lower() != "y":
+            break
+
+    shopping = ShoppingList(plan)
+    print("\n" + shopping.to_text())
+
+    if input(f"\nSave the plan and shopping list to {os.path.basename(WEEK_FILE)}? (y/n): "
+             ).strip().lower() == "y":
+        with open(WEEK_FILE, "w", encoding="utf-8") as f:
+            f.write(plan.to_text(prefs) + "\n\n\n" + shopping.to_text() + "\n")
+        print(f"Saved to {WEEK_FILE}")
 
 
 def action_add_meal():
@@ -603,9 +667,10 @@ def main():
         "2": ("Set my favourite foods and foods to avoid", action_food_preferences),
         "3": ("Find meal ideas under a calorie limit", action_find_meals),
         "4": ("Build a full-day meal plan", action_day_plan),
-        "5": ("Add my own meal", action_add_meal),
-        "6": ("Show all meals", action_list_all),
-        "7": ("Quit", None),
+        "5": ("Plan my week + shopping list", action_weekly_plan),
+        "6": ("Add my own meal", action_add_meal),
+        "7": ("Show all meals", action_list_all),
+        "8": ("Quit", None),
     }
     while True:
         profile = load_profile() or {}
@@ -614,7 +679,7 @@ def main():
         for key, (label, _) in actions.items():
             print(f"  {key}. {label}")
         choice = input("Choose an option: ").strip()
-        if choice == "7":
+        if choice == "8":
             print("Goodbye - enjoy your meals!")
             break
         if choice in actions:
@@ -623,7 +688,7 @@ def main():
             except (KeyboardInterrupt, EOFError):
                 print("\n(Cancelled)")
         else:
-            print("  Please choose 1-7.")
+            print("  Please choose 1-8.")
 
 
 if __name__ == "__main__":
