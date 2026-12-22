@@ -75,12 +75,13 @@ FORBIDDEN = _whole_words([
     # other animals, and gelatin (usually not kosher unless labelled)
     "rabbit", "frog", "frog leg", "snail", "escargot", "gelatin", "gelatine",
     "crabmeat", "crab meat", "lobster meat", "shrimp paste", "oyster sauce", "clam juice",
+    "clamato",                      # tomato juice made with clam broth
 ])
 # Kosher versions of foods on the list above
 FORBIDDEN_EXCEPTIONS = re.compile(
     r"\b(turkey|beef|chicken|veal|lamb|veggie|vegetarian|vegan|soy|meatless|kosher|"
     r"plant-based|tofu) (bacon|ham|sausage|pepperoni|salami|chorizo|gelatin|kielbasa|hot dog)"
-    r"|imitation bacon|kosher gelatin|agar")
+    r"|imitation bacon|kosher gelatin|agar|(vegetarian|vegan|mushroom) oyster sauce")
 
 MEAT_WORDS = _whole_words([
     "chicken", "beef", "steak", "veal", "lamb", "mutton", "turkey", "duck", "goose", "venison",

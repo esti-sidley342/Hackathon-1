@@ -27,6 +27,14 @@ class TestKosherCategory(unittest.TestCase):
         self.check(["cream of chicken soup", "rice"], MEAT_SWAP)
         self.check(["chicken", "ranch dressing"], MEAT_SWAP)
 
+    def test_shellfish_not_kosher(self):
+        for ingredients in (["prawns"], ["jumbo shrimp"], ["lobster tails"], ["mussels"], ["scallops"],
+                            ["imitation crab sticks"], ["clamato juice"], ["oyster sauce"]):
+            self.assertEqual(kosher_category(ingredients)[0], NOT_KOSHER, ingredients)
+        # Words that only look like shellfish
+        for ingredients in (["scalloped potatoes mix"], ["crabapples"], ["vegetarian oyster sauce"]):
+            self.assertEqual(kosher_category(ingredients)[0], PARVE, ingredients)
+
     def test_meat_with_fish_not_kosher(self):
         self.check(["beef", "anchovy fillets"], NOT_KOSHER)
 
