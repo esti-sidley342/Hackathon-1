@@ -39,9 +39,11 @@ from shopping_list import ShoppingList
 from summary import generate_week_summary
 from tracking import FoodHistory, WeightLog
 from weekly_plan import DAYS, EveryDayDifferent, SomeRepeats, WeeklyPlanner
+from exercise import EXERCISE_TYPES, LIFESTYLES, Exercise, ExerciseRoutine
 from calorie_calculator import (
     ACTIVITY_LEVELS, GOAL_LABELS, GOAL_PACES,
-    calculate_goal_target, estimate_maintenance, goal_allowed, meal_limits,
+    calculate_goal_target, estimate_maintenance, estimate_maintenance_with_routine,
+    goal_allowed, meal_limits,
 )
 
 # ----------------------------------------------------------------------
@@ -436,6 +438,37 @@ def ask_choice(prompt, options, allow_blank=False):
 # ----------------------------------------------------------------------
 # Menu actions
 # ----------------------------------------------------------------------
+def ask_exercise_routine(weight):
+    """Day-to-day activity plus each type of exercise. Starts from the saved routine."""
+    saved = ExerciseRoutine.from_dict((load_profile() or {}).get("routine"))
+    if saved.exercises and input(f"\nYour saved exercise:\n" + "\n".join(
+            f"  - {e.describe(weight)}" for e in saved.exercises)
+            + "\nKeep it? (y/n): ").strip().lower() == "y":
+        return saved
+
+    lifestyle = ask_choice("\nOutside exercise, how active is your day?", [label for label, _ in LIFESTYLES])
+    routine = ExerciseRoutine(lifestyle)
+    print("\nNow your regular exercise - add each type you do (e.g. weight training, cardio).")
+    while input("Add a type of exercise? (y/n): ").strip().lower() == "y":
+        kind = ask_choice("Which exercise?", list(EXERCISE_TYPES))
+        options = list(EXERCISE_TYPES[kind])
+        intensity = options[0] if len(options) == 1 else ask_choice("How hard?", options)
+        sessions = ask_int("How many times a week? ", minimum=1)
+        minutes = ask_int("Minutes each time? ", minimum=5)
+        try:
+            exercise = Exercise(kind, intensity, min(sessions, Exercise.MAX_SESSIONS),
+                                min(minutes, Exercise.MAX_MINUTES))
+        except ValueError as error:
+            print(f"  {error}")
+            continue
+        routine.add(exercise)
+        print(f"  Added: {exercise.describe(weight)}")
+    if routine.exercises:
+        print(f"Your exercise burns about {routine.kcal_per_week(weight):,} kcal a week "
+              f"({routine.kcal_per_day(weight)} a day on average).")
+    return routine
+
+
 def action_calorie_calculator():
     print("\nDaily calorie calculator")
     print("Estimates your daily calories with the Mifflin-St Jeor equation.")
@@ -446,14 +479,17 @@ def action_calorie_calculator():
     height = ask_number("Height in cm (e.g. 170): ", 120, 230)
     weight = ask_number("Current weight in kg (e.g. 70.5): ", 30, 300)
     age = int(ask_number("Age in years: ", 18, 100))
-    activity_label = ask_choice("How active are you?", [label for label, _ in ACTIVITY_LEVELS])
-    activity = dict(ACTIVITY_LEVELS)[activity_label]
+    routine = ask_exercise_routine(weight)
 
-    base = estimate_maintenance(gender, weight, height, age, activity)
+    base = estimate_maintenance_with_routine(gender, weight, height, age, routine)
+    protein_low, protein_high = routine.protein_range_g(weight)
     print("\n------------------------------------------")
     print(f"Calories burned at rest (BMR):    {base['bmr']} kcal")
+    print(f"Exercise, averaged over the week: {base['exercise']} kcal a day")
     print(f"Calories to keep your weight:     {base['maintenance']} kcal a day")
     print(f"BMI:                              {base['bmi']}")
+    protein = f"{protein_low}" if protein_low == protein_high else f"{protein_low}-{protein_high}"
+    print(f"Suggested protein:                {protein} g a day")
     print("------------------------------------------")
 
     # ---- Step 2: goal -> daily target within safety limits ----
@@ -492,7 +528,8 @@ def action_calorie_calculator():
     print("=========================================")
 
     update_profile(gender=gender, height_cm=height, weight_kg=weight, age=age,
-                   activity=activity_label, bmi=base["bmi"],
+                   activity=routine.lifestyle, routine=routine.to_dict(),
+                   exercise_kcal=base["exercise"], protein_g=[protein_low, protein_high], bmi=base["bmi"],
                    maintenance=base["maintenance"], goal=goal, pace=pace_label,
                    daily_limit=result["target"], safe_min=result["minimum"],
                    safe_max=result["maximum"], meal_limits=per_meal)

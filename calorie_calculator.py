@@ -75,14 +75,24 @@ def calculate_bmi(weight_kg, height_cm):
     return weight_kg / (height_cm / 100) ** 2
 
 
-def estimate_maintenance(gender, weight_kg, height_cm, age, activity_factor):
-    """Step 1: calories a day to keep the current weight."""
+def estimate_maintenance(gender, weight_kg, height_cm, age, activity_factor, exercise_kcal_per_day=0):
+    """Step 1: calories a day to keep the current weight.
+    activity_factor covers day-to-day activity; exercise_kcal_per_day adds planned
+    exercise on top (see exercise.py). With the old all-in-one activity levels,
+    leave exercise_kcal_per_day at 0."""
     bmr = calculate_bmr(gender, weight_kg, height_cm, age)
     return {
         "bmr": round(bmr),
-        "maintenance": int(round(bmr * activity_factor, -1)),
+        "exercise": round(exercise_kcal_per_day),
+        "maintenance": int(round(bmr * activity_factor + exercise_kcal_per_day, -1)),
         "bmi": round(calculate_bmi(weight_kg, height_cm), 1),
     }
+
+
+def estimate_maintenance_with_routine(gender, weight_kg, height_cm, age, routine):
+    """Step 1 using an ExerciseRoutine: day-to-day activity plus each type of exercise."""
+    return estimate_maintenance(gender, weight_kg, height_cm, age, routine.lifestyle_factor,
+                                routine.kcal_per_day(weight_kg))
 
 
 def safety_limits(gender, maintenance):

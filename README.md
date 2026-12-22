@@ -4,7 +4,7 @@ A command-line Python app that suggests meal ideas within a calorie limit and bu
 
 ## Features
 
-- **Calculate your daily calorie target**: enter your gender, height, weight, age and activity level to see the calories that keep your weight the same. Then choose whether you want to lose weight, maintain or bulk up, and how fast. The app works out your daily target, a limit for each meal, and the expected weekly change, and uses these as defaults for searches and day plans. Your details are saved to `my_profile.json` (not uploaded to GitHub).
+- **Calculate your daily calorie target**: enter your gender, height, weight and age, how active your day is outside exercise, and each type of exercise you do (for example weight training 3 times a week for 60 minutes, or running 3 times a week for 45 minutes). The app estimates the calories each workout burns from its MET value in the Compendium of Physical Activities, adds them to the calories that keep your weight the same, and suggests a daily protein range (1.4–2.0 g per kg if you strength-train at least twice a week or exercise 150+ minutes a week, otherwise 0.8 g per kg). Then choose whether you want to lose weight, maintain or bulk up, and how fast. The app works out your daily target, a limit for each meal, and the expected weekly change, and uses these as defaults for searches and day plans. Your details are saved to `my_profile.json` (not uploaded to GitHub).
 
   Safety limits keep every target in a healthy range:
   - never below 1,200 kcal a day for women or 1,500 for men, and never more than 25% below maintenance
@@ -91,6 +91,7 @@ Open it with `jupyter notebook analysis.ipynb` (run `prepare_dataset.py` and `pr
 |---|---|
 | `meal_planner.py` | The app: menus, meal search and day plans |
 | `calorie_calculator.py` | Backend for the daily calorie calculation and safety limits |
+| `exercise.py` | Exercise types with MET values, `Exercise` and `ExerciseRoutine` classes, calories burned and protein range |
 | `weekly_plan.py` | Weekly planner, with `EveryDayDifferent` and `SomeRepeats` schedule classes |
 | `shopping_list.py` | `ShoppingList` class: turns a weekly plan into a grouped shopping list |
 | `kosher.py` | Kosher classification (meat / dairy / parve / not kosher) and parve swaps for dairy in meat recipes |
@@ -107,7 +108,7 @@ Open it with `jupyter notebook analysis.ipynb` (run `prepare_dataset.py` and `pr
 | `ingredients.py` | Main-ingredient groups and matching, shared by the app and the data preparation |
 | `prepare_dataset.py` | One-time clean-up of the Food.com dataset, using pandas and numpy |
 | `requirements.txt` | Packages needed for the data preparation |
-| `test_household.py`, `test_review.py`, `test_calorie_calculator.py`, `test_preferences.py`, `test_weekly_plan.py`, `test_kosher.py`, `test_tracking.py`, `test_ratings.py`, `test_models.py`, `test_patterns.py` | Automated tests |
+| `test_exercise.py`, `test_household.py`, `test_review.py`, `test_calorie_calculator.py`, `test_preferences.py`, `test_weekly_plan.py`, `test_kosher.py`, `test_tracking.py`, `test_ratings.py`, `test_models.py`, `test_patterns.py` | Automated tests |
 
 ## How to run
 
