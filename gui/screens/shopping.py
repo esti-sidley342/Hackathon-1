@@ -9,28 +9,41 @@ import customtkinter as ctk
 
 from gui import theme as t
 from gui.base import Screen
-from gui.widgets import Card, label, primary_button
+from gui.widgets import Card, label, primary_button, segmented
 from kosher import KOSHER_DISCLAIMER
 from shopping_list import ShoppingList
 
 
 class ShoppingScreen(Screen):
     title = "Shopping list"
+    which = "this"             # "this" week's list or "next" week's (set by the Weekly plan screen)
 
     def build(self):
-        self.grid_rowconfigure(1, weight=1)
+        self.grid_rowconfigure(2, weight=1)
         self.subtitle = self.header("Shopping list", "", [("Print", self.print_list, False),
                                                           ("Save as file", self.save_file, True)])
+        self.switch_names = {"This week": "this", "Next week": "next"}
+        self.switch = segmented(self, list(self.switch_names), command=self._switched)
         self.body = ctk.CTkScrollableFrame(self, fg_color="transparent")
-        self.body.grid(row=1, column=0, sticky="nsew", padx=30, pady=(0, 24))
+        self.body.grid(row=2, column=0, sticky="nsew", padx=30, pady=(0, 24))
         for c in range(3):
             self.body.grid_columnconfigure(c, weight=1, uniform="cols")
 
     def refresh(self):
         for w in self.body.winfo_children():
             w.destroy()
-        self.week = self.data.saved_week()
-        has = self.week is not None and self.week.is_current()
+        current, upcoming = self.data.saved_week(), self.data.next_week()
+        if upcoming:              # both weeks planned: a switch between their lists
+            self.switch.grid(row=1, column=0, sticky="w", padx=36, pady=(0, 12))
+        else:
+            self.switch.grid_remove()
+            self.which = "this"
+        if self.which == "next" and upcoming:
+            self.week = upcoming
+        else:
+            self.which, self.week = "this", current or upcoming
+        self.switch.set("Next week" if self.week is upcoming and upcoming else "This week")
+        has = self.week is not None
         for b in self.header_buttons.values():
             b.configure(state="normal" if has else "disabled")
         if not has:
@@ -60,6 +73,10 @@ class ShoppingScreen(Screen):
             label(self.body, "Please note: " + KOSHER_DISCLAIMER + " Look for a reliable kosher certification on "
                   "packaged products.", 12, color=t.ORANGE_DARK, wrap=1000).grid(
                 row=1, column=0, columnspan=3, sticky="w", padx=8, pady=(8, 0))
+
+    def _switched(self, value):
+        self.which = self.switch_names[value]
+        self.refresh()
 
     def _plan(self):
         self.app.screens["week"].start_new = True

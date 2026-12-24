@@ -18,6 +18,11 @@ from weekly_plan import MAIN_MEALS, EveryDayDifferent, SomeRepeats, WeeklyPlanne
 VARIETY = ["A different meal every day", "Some repeats (leftovers)"]
 
 
+def day_text(d):
+    """date(2026, 12, 29) -> 'Tuesday 29 December'."""
+    return d.strftime("%A %d %B").replace(" 0", " ")
+
+
 def plural(word, n):
     return word if n == 1 else word + ("es" if word.endswith("ch") else "s")
 
@@ -31,23 +36,29 @@ def schedule_text(schedule):
 class WeeklyPlanScreen(Screen):
     title = "Weekly plan"
     needs_meals = True
-    start_new = False          # set by other screens to open straight on "Plan a new week"
+    start_new = False          # set by other screens to open straight on "Plan a week"
+    replace_mode = False       # True: the new week starts today and replaces this week
+    viewing = "this"           # which saved week is shown: "this" or "next"
     planner = plan = None
+    plan_start = None
 
     def build(self):
         self.grid_rowconfigure(1, weight=1)
         self.view = None
 
     def refresh(self):
-        week = self.data.saved_week()
+        week, upcoming = self.data.saved_week(), self.data.next_week()
         if self.start_new:
             self.start_new = False
             self.planner = self.plan = None
             self.show_setup()
         elif self.plan is not None:
             self.show_review()
-        elif week and week.is_current():
-            self.show_saved(week)
+        elif self.viewing == "next" and upcoming:
+            self.show_saved(upcoming, "next")
+        elif week:
+            self.viewing = "this"
+            self.show_saved(week, "this")
         else:
             self.show_setup()
 
@@ -60,7 +71,8 @@ class WeeklyPlanScreen(Screen):
         self._clear_screen()
         self.grid_rowconfigure(1, weight=0)        # settings sit at the top; space goes below
         self.grid_rowconfigure(9, weight=1)
-        self.header("Plan a new week", "Starts today. Your favourites, ratings and foods to avoid are used automatically.",
+        current, upcoming = self.data.saved_week(), self.data.next_week()
+        self.header("Plan a week", "Your favourites, ratings and foods to avoid are used automatically.",
                     [("Build my week", self.build_week, True)])
         card = Card(self)
         card.grid(row=1, column=0, sticky="nw", padx=36)
@@ -100,6 +112,19 @@ class WeeklyPlanScreen(Screen):
         label(card, "Calories are per person - the plan says how many servings to cook.", 12,
               color=t.MUTED).grid(row=8, column=0, columnspan=2, pady=(2, 20), **pad)
 
+        # With a week already planned, choose: plan ahead (keeps it) or start again today (replaces it)
+        self.starts = {}
+        if current:
+            nxt = self.data.weeks().next_start()
+            ahead = f"Next week, from {nxt.strftime('%a %d %b').replace(' 0', ' ')}" + (" (replans it)" if upcoming else "")
+            self.starts = {ahead: "next", "Today (replaces this week)": "today"}
+            field(card, "When should it start?").grid(row=9, column=0, columnspan=2, pady=(0, 4), **pad)
+            self.when = segmented(card, list(self.starts), value=list(self.starts)[1 if self.replace_mode else 0])
+            self.when.grid(row=10, column=0, columnspan=2, pady=(0, 6), **pad)
+            label(card, f"This week's plan runs until {day_text(current.end)}. Planning next week keeps it as it is.",
+                  12, color=t.MUTED).grid(row=11, column=0, columnspan=2, pady=(0, 20), **pad)
+        self.replace_mode = False
+
         self.status = label(self, "", 13, color=t.ORANGE_DARK, wrap=800)
         self.status.grid(row=2, column=0, sticky="w", padx=36, pady=(12, 0))
         pending = self.data.unrated_count()
@@ -137,6 +162,8 @@ class WeeklyPlanScreen(Screen):
         people = int(self.people.get())
         self.data.update_profile(household_size=people)
         self.diet_choice = diet
+        self.plan_ahead = bool(self.starts) and self.starts[self.when.get()] == "next"
+        self.plan_start = self.data.weeks().next_start() if self.plan_ahead else date.today()
         self.header_buttons["Build my week"].configure(state="disabled", text="Planning...")
         result = {}
 
@@ -175,12 +202,12 @@ class WeeklyPlanScreen(Screen):
         self.grid_rowconfigure(1, weight=1)
         self.grid_rowconfigure(9, weight=0)
         plan = self.plan
-        self.header("Review your week",
-                    f"{fmt(plan.target)} kcal a day · {schedule_text(plan.schedule)} · cooking for {plan.people} · "
+        self.header("Review next week" if getattr(self, "plan_ahead", False) else "Review your week",
+                    f"From {day_text(self.plan_start)} · {fmt(plan.target)} kcal a day · {schedule_text(plan.schedule)} · cooking for {plan.people} · "
                     f"{len([m for m in plan.unique_recipes() if m['type'] != 'snack'])} recipes to cook · "
                     "click a meal to swap it",
                     [("New week", self.new_week, False), ("Accept week", self.accept, True)])
-        self._week_grid(plan, date.today(), editable=True, recommender=self.planner.preferences)
+        self._week_grid(plan, self.plan_start, editable=True, recommender=self.planner.preferences)
         Banner(self, "Your week:", self.summary, wrap=1000).grid(row=2, column=0, sticky="we", padx=36, pady=(12, 24))
 
     def new_week(self):
@@ -212,37 +239,74 @@ class WeeklyPlanScreen(Screen):
     def accept(self):
         if getattr(self.plan, "edited", False):
             self._new_summary()
-        week = SavedWeek(self.plan, date.today(), getattr(self, "diet_choice", "any"), self.summary)
-        self.data.save_week(week)
-        if ask_yes_no(self, "Week saved", "Add this week's meals to your food history? This lets you rate them "
-                      "once you've eaten them, and fills in your charts.", "Add them", "Not now"):
-            history = self.data.history()
-            for i, day in enumerate(self.plan.days):
-                history.add_meals(self.plan.day_meals(day), "weekly plan", week.date_of(i))
-            history.save()
-            week.in_history = True
-            self.data.save_week(week)
+        store = self.data.weeks()
+        current, upcoming = store.current(), store.upcoming()
+        ahead = getattr(self, "plan_ahead", False)
+        if ahead and upcoming:
+            if not ask_yes_no(self, "Replace next week's plan?",
+                              f"You've already planned the week from {day_text(upcoming.start)}. "
+                              "Accepting this one replaces it.", "Replace it", "Cancel"):
+                return
+        elif not ahead and current:
+            moved = (f" Next week's plan moves to start {day_text(date.today() + timedelta(days=7))}."
+                     if upcoming else "")
+            if not ask_yes_no(self, "Replace this week?",
+                              f"Your week from {day_text(current.start)} is replaced from today. Meals from "
+                              "earlier days stay in your food history; the rest of that week is taken out." + moved,
+                              "Replace it", "Cancel"):
+                return
+        add = ask_yes_no(self, "Add to your food history?",
+                         ("Add this week's meals to your food history? This lets you rate them once you've eaten "
+                          "them, and fills in your charts."), "Add them", "Not now")
+        week = SavedWeek(self.plan, self.plan_start, getattr(self, "diet_choice", "any"), self.summary)
+        history = self.data.history()
+        if ahead:
+            store.accept_next_week(week, history, add)
+        else:
+            store.accept_this_week(week, history, add)
+        history.save()
         self.planner = self.plan = None
-        self.app.toast.show("Your week is saved - the shopping list is ready")
+        self.viewing = "next" if ahead else "this"
+        self.app.toast.show(("Next week is saved" if ahead else "Your week is saved") + " - the shopping list is ready")
         self.refresh()
 
     # ================= 3. the saved week =================
-    def show_saved(self, week):
+    def show_saved(self, week, which="this"):
         self._clear_screen()
         self.grid_rowconfigure(1, weight=1)
         self.grid_rowconfigure(9, weight=0)
         plan = week.plan
-        self.header("This week", f"From {week.start.strftime('%A %d %B').replace(' 0', ' ')} · {fmt(plan.target)} kcal "
-                    f"a day · {schedule_text(plan.schedule)} · cooking for {plan.people}",
-                    [("Plan a new week", self._start_new, False),
-                     ("Shopping list", lambda: self.app.show("shopping"), True)])
+        upcoming = self.data.next_week() if which == "this" else week
+        if which == "this":
+            buttons = [("Replace this week", self._replace, False),
+                       ("See next week", lambda: self._view("next"), False) if upcoming
+                       else ("Plan next week", self._start_new, False)]
+        else:
+            buttons = [("See this week", lambda: self._view("this"), False), ("Replan next week", self._start_new, False)]
+        buttons.append(("Shopping list", lambda: self._shopping(which), True))
+        self.header("This week" if which == "this" else "Next week",
+                    f"{day_text(week.start)} to {day_text(week.end)} · {fmt(plan.target)} kcal a day · "
+                    f"{schedule_text(plan.schedule)} · cooking for {plan.people}", buttons)
         self._week_grid(plan, week.start, editable=False, recommender=self.data.recommender(cooldowns=False),
                         today=week.day_index())
         Banner(self, "Your week:", week.summary, wrap=1000).grid(row=2, column=0, sticky="we", padx=36, pady=(12, 24))
 
     def _start_new(self):
+        """Plan a week: with a week already planned, the new one goes after it unless the user says otherwise."""
         self.start_new = True
         self.refresh()
+
+    def _replace(self):
+        self.replace_mode = True
+        self._start_new()
+
+    def _view(self, which):
+        self.viewing = which
+        self.refresh()
+
+    def _shopping(self, which):
+        self.app.screens["shopping"].which = which
+        self.app.show("shopping")
 
     # ================= the week table =================
     def _week_grid(self, plan, start, editable, recommender, today=None):
@@ -340,11 +404,12 @@ class SwapDialog(Dialog):
         self.grid_columnconfigure(0, weight=1)
         self.grid_rowconfigure(3, weight=1)
 
-        when = (date.today() + timedelta(days=day)).strftime("%A")
+        start = screen.plan_start or date.today()
+        when = (start + timedelta(days=day)).strftime("%A")
         label(self, f"Swap {when}'s {meal_type}", 19, "bold").grid(row=0, column=0, sticky="w", padx=24, pady=(22, 4))
         shared = self.plan.days_with(meal_type, self.current)
         if len(shared) > 1:
-            others = [(date.today() + timedelta(days=d)).strftime("%A") for d in shared if d != day]
+            others = [(start + timedelta(days=d)).strftime("%A") for d in shared if d != day]
             text = (f"{self.current['name']} ({self.current['calories']} kcal) is also {', '.join(others)}'s "
                     f"leftovers - swapping changes {'both days' if len(shared) == 2 else 'all these days'}.")
         else:

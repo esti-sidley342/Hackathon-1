@@ -27,7 +27,7 @@ class HomeScreen(Screen):
         buttons = ctk.CTkFrame(top, fg_color="transparent")
         buttons.grid(row=0, column=1, rowspan=2, sticky="e")
         secondary_button(buttons, "Find meals", lambda: self.app.show("find")).pack(side="left", padx=(0, 10))
-        primary_button(buttons, "Plan a new week", self._new_week, width=150).pack(side="left")
+        primary_button(buttons, "Plan a week", self._new_week, width=130).pack(side="left")
 
         stats = ctk.CTkFrame(self, fg_color="transparent")
         stats.grid(row=1, column=0, sticky="we", padx=36)
@@ -57,14 +57,27 @@ class HomeScreen(Screen):
         head.grid(row=0, column=0, sticky="we", padx=20, pady=(16, 8))
         head.grid_columnconfigure(0, weight=1)
         label(head, "This week's dinners", 16, "bold").grid(row=0, column=0, sticky="w")
+        self.next_link = link_button(head, "", self._see_next)
+        self.next_link.grid(row=0, column=1, padx=(0, 6))
         self.shop_link = link_button(head, "", lambda: self.app.show("shopping"))
-        self.shop_link.grid(row=0, column=1, padx=(0, 6))
-        link_button(head, "Open weekly plan", lambda: self.app.show("week")).grid(row=0, column=2)
+        self.shop_link.grid(row=0, column=2, padx=(0, 6))
+        link_button(head, "Open weekly plan", self._see_this).grid(row=0, column=3)
         self.rows = ctk.CTkFrame(self.week_card, fg_color="transparent")
         self.rows.grid(row=1, column=0, sticky="nsew", padx=20)
         self.rows.grid_columnconfigure(0, weight=1)
         self.summary = label(self.week_card, "", 13, color=t.TEXT_2, wrap=880)
         self.summary.grid(row=2, column=0, sticky="we", padx=20, pady=(10, 18))
+
+    def _see_this(self):
+        self.app.screens["week"].viewing = "this"
+        self.app.show("week")
+
+    def _see_next(self):
+        screen = self.app.screens["week"]
+        screen.viewing = "next" if self.data.next_week() else "this"
+        if not self.data.next_week():
+            screen.start_new = True
+        self.app.show("week")
 
     def _new_week(self):
         self.app.screens["week"].start_new = True
@@ -130,10 +143,18 @@ class HomeScreen(Screen):
     def _show_week(self, week, today):
         for w in self.rows.winfo_children():
             w.destroy()
+        upcoming = self.data.next_week()
+        if upcoming:
+            when = upcoming.start.strftime("%a %d %b").replace(" 0", " ")
+            self.next_link.configure(text=f"Next week from {when}")
+        elif week:
+            self.next_link.configure(text="Plan next week ahead")
+        else:
+            self.next_link.configure(text="")
         if not week or not week.is_current(today):
             label(self.rows, "You haven't planned this week yet.", 14, color=t.TEXT_2).grid(
                 row=0, column=0, columnspan=4, sticky="w", pady=(6, 10))
-            primary_button(self.rows, "Plan a new week", self._new_week, width=150).grid(
+            primary_button(self.rows, "Plan a week", self._new_week, width=130).grid(
                 row=1, column=0, columnspan=4, sticky="w", pady=(0, 10))
             self.shop_link.configure(text="")
             self.summary.configure(text="")
@@ -153,4 +174,7 @@ class HomeScreen(Screen):
                 ctk.CTkLabel(row, text="Leftovers", fg_color=t.CARD, corner_radius=8, text_color=t.MUTED,
                              font=t.font(11, "bold"), padx=8, height=22).grid(row=0, column=2, padx=8)
             label(row, f"{day['dinner']['calories']} kcal", 13, color=t.MUTED).grid(row=0, column=3, padx=(6, 14))
-        self.summary.configure(text=week.summary)
+        # The first two sentences fit under the dinners; the whole summary is on the Weekly plan screen
+        sentences = week.summary.split(". ")
+        short = ". ".join(sentences[:2]) + ("." if len(sentences) > 2 else "")
+        self.summary.configure(text=short)

@@ -226,6 +226,29 @@ def ask_yes_no(parent, title, message, yes="Yes", no="No"):
     return answer["value"]
 
 
+def ask_save(parent, screen_title):
+    """Unsaved changes: returns "save", "discard" or "stay"."""
+    answer = {"value": "stay"}
+    dlg = Dialog(parent, "Unsaved changes", 520, 180)
+    dlg.grid_columnconfigure(0, weight=1)
+    label(dlg, "Save your changes?", 17, "bold").grid(row=0, column=0, sticky="w", padx=24, pady=(22, 6))
+    label(dlg, f"You've changed your {screen_title.lower()} but haven't saved them yet.", 13,
+          color=t.TEXT_2, wrap=470).grid(row=1, column=0, sticky="w", padx=24)
+    buttons = ctk.CTkFrame(dlg, fg_color="transparent")
+    buttons.grid(row=2, column=0, sticky="e", padx=24, pady=22)
+
+    def close(value):
+        answer["value"] = value
+        dlg.destroy()
+
+    secondary_button(buttons, "Stay", lambda: close("stay"), width=80).pack(side="left", padx=(0, 10))
+    secondary_button(buttons, "Leave without saving", lambda: close("discard"), width=170).pack(side="left", padx=(0, 10))
+    primary_button(buttons, "Save", lambda: close("save"), width=90).pack(side="left")
+    dlg.protocol("WM_DELETE_WINDOW", lambda: close("stay"))
+    dlg.wait_window()
+    return answer["value"]
+
+
 def show_info(parent, title, message):
     dlg = Dialog(parent, title, 480, 230)
     dlg.grid_columnconfigure(0, weight=1)

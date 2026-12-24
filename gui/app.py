@@ -103,6 +103,7 @@ class MealPlannerApp(ctk.CTk):
         self.current = None
         self.current_key = None
         self.data.load_in_background()
+        self.protocol("WM_DELETE_WINDOW", self._close)
         self.show("home")
 
     def _fit_to_screen(self):
@@ -116,8 +117,26 @@ class MealPlannerApp(ctk.CTk):
         if sys.platform.startswith("win"):
             self.after(0, lambda: self.state("zoomed"))
 
+    def _may_leave(self):
+        """Ask what to do with unsaved changes on the current screen. False means stay."""
+        screen = self.current
+        if screen is None or not screen.has_unsaved_changes():
+            return True
+        from gui.widgets import ask_save
+        answer = ask_save(self, screen.title)
+        if answer == "save":
+            screen.save_changes()
+        return answer != "stay"
+
+    def _close(self):
+        if self._may_leave():
+            self.destroy()
+
     def show(self, key):
         screen = self.screens[key]
+        if self.current is not None and self.current is not screen and not self._may_leave():
+            self.sidebar.select(self.current_key)
+            return
         if self.current is not None and self.current is not screen:
             self.current.grid_forget()
         self.current, self.current_key = screen, key

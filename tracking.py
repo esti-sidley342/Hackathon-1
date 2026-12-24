@@ -87,6 +87,16 @@ class FoodHistory(JsonStore):
                 "ingredients": list(m.get("ingredients", [])),
             })
 
+    def remove_planned(self, source, first, last):
+        """Remove entries from `source` dated first..last (dates, inclusive), e.g. the
+        not-yet-eaten days of a weekly plan that's being replaced. Returns how many."""
+        first, last = first.isoformat(), last.isoformat()
+        keep = [e for e in self._entries
+                if not (e.get("source") == source and first <= e["date"] <= last)]
+        removed = len(self._entries) - len(keep)
+        self._entries = keep
+        return removed
+
     def top_recipes(self, n=10):
         return Counter(e["name"] for e in self._entries).most_common(n)
 

@@ -90,6 +90,7 @@ class PreferencesScreen(Screen):
         self._draw_groups()
         self._draw_words()
         self._show_count(prefs)
+        self._saved = self._snapshot()
 
     def _diet_changed(self, value):
         if value == "Kosher":
@@ -169,6 +170,19 @@ class PreferencesScreen(Screen):
         return FoodPreferences(chosen("love"), chosen("avoid"), self.words["fav"], self.words["avoid"],
                                like_groups=chosen("like"))
 
+    def _snapshot(self):
+        """What's on screen, in a form that can be compared with what was saved."""
+        prefs = self._preferences()
+        typed = tuple(box[0].get().strip() for box in self.word_boxes.values())
+        return (self.diet.get(), frozenset(prefs.favourite_groups), frozenset(prefs.like_groups),
+                frozenset(prefs.avoid_groups), frozenset(prefs.favourite_words), frozenset(prefs.avoid_words), typed)
+
+    def has_unsaved_changes(self):
+        return self._built and hasattr(self, "_saved") and self._snapshot() != self._saved
+
+    def save_changes(self):
+        self.save()
+
     def _show_count(self, prefs):
         available = len(prefs.filter_meals(self.data.meals))
         self.result.set(f"{fmt(available)} meals",
@@ -182,4 +196,5 @@ class PreferencesScreen(Screen):
         prefs = self._preferences()
         self.data.update_profile(preferences=prefs.to_dict(), diet=dict(DIETS)[self.diet.get()])
         self._show_count(prefs)
+        self._saved = self._snapshot()
         self.app.toast.show("Preferences saved")

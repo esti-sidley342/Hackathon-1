@@ -60,6 +60,13 @@ class Screen(ctk.CTkFrame):
     def refresh(self):
         pass
 
+    def has_unsaved_changes(self):
+        """True if leaving now would lose something the user changed (overridden by screens with a Save button)."""
+        return False
+
+    def save_changes(self):
+        pass
+
     def header(self, title, subtitle="", buttons=(), row=0):
         """Page title and subtitle on the left, buttons on the right.
         buttons: [(text, command, primary?)]. Returns the subtitle label."""

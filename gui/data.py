@@ -10,11 +10,12 @@ import os
 import threading
 
 import meal_planner as mp
-from plan_store import SavedWeek, TodayMeals
+from plan_store import TodayMeals, WeekStore
 from ratings import MealRatings
 from tracking import FoodHistory, WeightLog
 
 WEEK_JSON = os.path.join(mp.HERE, "my_weekly_plan.json")
+NEXT_JSON = os.path.join(mp.HERE, "my_next_week.json")       # next week, planned ahead
 TODAY_JSON = os.path.join(mp.HERE, "my_today.json")
 INSIGHTS_DIR = os.path.join(mp.HERE, "insights")
 DEFAULT_TARGET = 2000      # used until the user works out their own
@@ -87,11 +88,19 @@ class AppData:
         return mp.unrated_count()
 
     # ---------- plans ----------
+    def weeks(self):
+        return WeekStore(WEEK_JSON, NEXT_JSON)
+
     def saved_week(self):
-        return SavedWeek.load(WEEK_JSON)
+        """This week's plan (None if there isn't one running now)."""
+        return self.weeks().current()
+
+    def next_week(self):
+        """Next week's plan, if one has been planned ahead."""
+        return self.weeks().upcoming()
 
     def save_week(self, week):
-        week.save(WEEK_JSON)
+        self.weeks().save(week)
 
     def today(self):
         return TodayMeals(TODAY_JSON)

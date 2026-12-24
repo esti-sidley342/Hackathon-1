@@ -73,6 +73,35 @@ class DesktopAppTest(unittest.TestCase):
             self.assertAlmostEqual(saved["height_cm"], 165, delta=0.2)
             self.assertAlmostEqual(saved["weight_kg"], 72, delta=0.1)
             self.assertEqual(saved["units"], {"height": "ft", "weight": "st"})
+
+            # Food preferences: leaving with unsaved changes asks first
+            from gui import widgets
+            prefs = app.screens["preferences"]
+            app.show("preferences")
+            app.update()
+            self.assertFalse(prefs.has_unsaved_changes())
+            prefs._toggle(prefs.groups[0], "love")
+            self.assertTrue(prefs.has_unsaved_changes())
+            answers = []
+            original = widgets.ask_save
+            try:
+                widgets.ask_save = lambda *a: answers.append("asked") or "stay"
+                app.show("home")
+                self.assertEqual(app.current_key, "preferences")        # stayed
+                widgets.ask_save = lambda *a: "save"
+                app.show("home")
+                self.assertEqual(app.current_key, "home")
+                self.assertIn(prefs.groups[0], self.mp.load_preferences().favourite_groups)
+                app.show("preferences")
+                app.update()
+                self.assertFalse(prefs.has_unsaved_changes())            # saved, so nothing to ask
+                prefs._toggle(prefs.groups[1], "avoid")
+                widgets.ask_save = lambda *a: "discard"
+                app.show("home")
+                self.assertNotIn(prefs.groups[1], self.mp.load_preferences().avoid_groups)
+            finally:
+                widgets.ask_save = original
+            self.assertEqual(answers, ["asked"])
         finally:
             app.destroy()
 

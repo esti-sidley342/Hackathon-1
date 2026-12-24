@@ -17,6 +17,7 @@ my_food_history.json
 my_ratings.json
 my_weekly_plan.json
 my_today.json
+my_next_week.json
 charts/
 
 # Dataset files (too large for GitHub - download from Kaggle)

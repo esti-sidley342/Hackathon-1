@@ -6,7 +6,8 @@ import unittest
 from datetime import date, timedelta
 
 from models import Meal
-from plan_store import SavedWeek, TodayMeals
+from plan_store import SavedWeek, TodayMeals, WeekStore
+from tracking import FoodHistory
 from shopping_list import ShoppingList
 from weekly_plan import EveryDayDifferent, SomeRepeats, WeeklyPlan
 
@@ -74,6 +75,92 @@ class SavedWeekTest(unittest.TestCase):
         with open(self.path, "w") as f:
             f.write("{not json")
         self.assertIsNone(SavedWeek.load(self.path))
+
+
+class WeekStoreTest(unittest.TestCase):
+    """Planning next week ahead, replacing this week, and the food history."""
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.paths = [os.path.join(self.dir.name, n) for n in ("week.json", "next.json", "history.json")]
+        self.tuesday = date(2026, 12, 22)
+
+    def tearDown(self):
+        self.dir.cleanup()
+
+    def store(self, today):
+        return WeekStore(self.paths[0], self.paths[1], today)
+
+    def history(self):
+        return FoodHistory(self.paths[2])
+
+    def dates(self, history):
+        return sorted({e["date"] for e in history.entries})
+
+    def test_plan_next_week_without_touching_this_week(self):
+        store = self.store(self.tuesday)
+        store.accept_this_week(SavedWeek(make_plan(), self.tuesday))
+        self.assertEqual(store.next_start(), date(2026, 12, 29))
+        store.accept_next_week(SavedWeek(make_plan(people=3)))
+        self.assertEqual(store.current().start, self.tuesday)            # this week is unchanged
+        self.assertEqual(store.upcoming().start, date(2026, 12, 29))
+        self.assertEqual(store.upcoming().plan.people, 3)
+
+    def test_next_week_takes_over_when_this_week_ends(self):
+        store = self.store(self.tuesday)
+        store.accept_this_week(SavedWeek(make_plan(), self.tuesday))
+        store.accept_next_week(SavedWeek(make_plan(people=3)))
+        later = self.store(date(2026, 12, 29))
+        self.assertEqual(later.current().plan.people, 3)
+        self.assertIsNone(later.upcoming())
+        self.assertIsNone(self.store(date(2027, 1, 5)).current())        # and that one ends too
+
+    def test_replacing_this_week_keeps_eaten_days_in_history(self):
+        history = self.history()
+        store = self.store(self.tuesday)
+        store.accept_this_week(SavedWeek(make_plan(), self.tuesday), history, add_to_history=True)
+        friday = date(2026, 12, 25)
+        store = self.store(friday)
+        store.accept_this_week(SavedWeek(make_plan(), friday), history, add_to_history=True)
+        days = self.dates(history)
+        self.assertEqual(days, [(self.tuesday + timedelta(days=i)).isoformat() for i in range(10)])
+        # Tue-Thu of the old week stay, and the new week runs Fri 25 Dec to Thu 31 Dec
+        per_day = [sum(1 for e in history.entries if e["date"] == d) for d in days]
+        self.assertEqual(len(set(per_day)), 1)                             # no day counted twice
+
+    def test_replacing_this_week_moves_next_week_on(self):
+        history = self.history()
+        store = self.store(self.tuesday)
+        store.accept_this_week(SavedWeek(make_plan(), self.tuesday), history, add_to_history=True)
+        store.accept_next_week(SavedWeek(make_plan(people=3)), history, add_to_history=True)
+        friday = date(2026, 12, 25)
+        self.store(friday).accept_this_week(SavedWeek(make_plan(), friday), history, add_to_history=True)
+        upcoming = self.store(friday).upcoming()
+        self.assertEqual(upcoming.start, date(2027, 1, 1))
+        days = self.dates(history)
+        expected = [(self.tuesday + timedelta(days=i)).isoformat() for i in range(17)]   # 22 Dec to 7 Jan
+        self.assertEqual(days, expected)                                   # no day missing
+        per_day = [sum(1 for e in history.entries if e["date"] == d) for d in self.dates(history)]
+        self.assertEqual(len(set(per_day)), 1)
+
+    def test_replanning_next_week_replaces_only_next_week(self):
+        history = self.history()
+        store = self.store(self.tuesday)
+        store.accept_this_week(SavedWeek(make_plan(), self.tuesday), history, add_to_history=True)
+        store.accept_next_week(SavedWeek(make_plan()), history, add_to_history=True)
+        store.accept_next_week(SavedWeek(make_plan(people=4)), history, add_to_history=True)
+        self.assertEqual(store.upcoming().plan.people, 4)
+        self.assertEqual(len(history), 2 * 7 * 4)                          # 2 weeks x 7 days x 4 meals
+
+    def test_ticks_saved_to_the_right_week(self):
+        store = self.store(self.tuesday)
+        store.accept_this_week(SavedWeek(make_plan(), self.tuesday))
+        store.accept_next_week(SavedWeek(make_plan()))
+        upcoming = store.upcoming()
+        upcoming.ticked.add("onion")
+        store.save(upcoming)
+        self.assertEqual(store.upcoming().ticked, {"onion"})
+        self.assertEqual(store.current().ticked, set())
 
 
 class TodayMealsTest(unittest.TestCase):
